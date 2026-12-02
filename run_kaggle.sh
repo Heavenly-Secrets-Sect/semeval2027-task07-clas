@@ -54,7 +54,7 @@ case "$STAGE" in
     set -e
     if [ "$RC" -ne 0 ]; then
       # keep partial artefacts for debugging, still exactly one zip, and fail the session
-      ( cd "$ZIPDIR" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . )
+      ( cd "$SDIR" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . )   # whole stage dir: generations survive a failed judge pass
       echo "stage $STAGE failed rc=$RC" >&2; exit "$RC"
     fi
     ;;
