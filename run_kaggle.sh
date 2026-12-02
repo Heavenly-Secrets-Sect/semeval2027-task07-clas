@@ -26,7 +26,15 @@ case "$STAGE" in
     ZIPDIR="$WORK"
     ;;
   c1_smoke|c1_baseline_proxy)
-    pip install -q -r requirements.txt
+    PIPLOG="$WORK/pip_install.log"
+    if ! pip install -q -r requirements.txt >"$PIPLOG" 2>&1; then
+      tail -n 40 "$PIPLOG" >&2
+      ( cd "$WORK" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" pip_install.log )
+      echo "pip install of requirements.txt failed" >&2; exit 5
+    fi
+    # fasttext has no wheel for every Python version: try it separately and keep the log either way
+    pip install -q fasttext-wheel >>"$PIPLOG" 2>&1 || pip install -q fasttext >>"$PIPLOG" 2>&1 \
+      || echo "WARN: fasttext could not be installed (see pip_install.log)" >&2
     export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
     SDIR="$WORK/$STAGE"; ZIPDIR="$SDIR/out"
     mkdir -p "$ZIPDIR"
@@ -35,6 +43,7 @@ case "$STAGE" in
     [ -n "${CLAS_JUDGE:-}" ] && EXTRA+=(--set "judge_model=${CLAS_JUDGE}")
     GPUFLAG=(--require-gpu); [ "${ALLOW_NO_GPU:-0}" = "1" ] && GPUFLAG=()
     echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$ZIPDIR/info.txt"
+    cp "$PIPLOG" "$ZIPDIR/pip_install.log" 2>/dev/null || true
     set +e
     python -m clas_steer.stages "$STAGE" --config "configs/$STAGE.yaml" --out "$ZIPDIR" --work "$SDIR" \
       ${GPUFLAG[@]+"${GPUFLAG[@]}"} ${EXTRA[@]+"${EXTRA[@]}"} 2>&1 | tee "$ZIPDIR/stage.log"
