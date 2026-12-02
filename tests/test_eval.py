@@ -82,5 +82,5 @@ def test_lape_selection_shapes():
     sel = select_neurons(ls, top_rate=0.02, filter_rate=0.9, bar_rate=0.9)
     assert set(sel["idx"]) == set("abcd")
     c = sel["idx"]["c"][1]
-    assert len(c) > 0 and (c < 10).all()
+    assert set(range(10)) <= set(c.tolist())   # planted language-specific neurons found
     assert len(sel["boost"]["c"][1]) == len(c)
