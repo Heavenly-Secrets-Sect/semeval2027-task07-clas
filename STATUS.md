@@ -1,5 +1,5 @@
 # STATUS: semeval2027-task07-clas
-Last updated: 2026-12-02. Update this file at the end of every working session. Research details: RESEARCH.md.
+Last updated: 2026-12-02 (tooling session). Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
 - SemEval-2027 Task 7: CLaS (conditional): https://clas-semeval2027.github.io/clas.semeval2027/task/
@@ -10,12 +10,16 @@ Last updated: 2026-12-02. Update this file at the end of every working session. 
 - Dates: Registration 31 Dec 2026; evaluation 10-31 Jan 2027; paper February; notification March; camera-ready April; workshop summer 2027 with ACL.
 
 ## Current state
-- Phase: Khởi động (not started)
-- Not started. Rules and code-submission format not confirmed from the official page.
-- Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages.
+- Phase: Dựng công cụ cho C1 (tooling built and tested locally; no Kaggle session launched).
+- Built (2026-12-02): `src/clas_steer/` (DiffMean + LAPE + probe-gated alpha + content-orthogonal projection + source ablation as hooks), local proxy scorer (organizers' LID and rubrics, local judge, bootstrap, pairwise ranking), stages `c1_smoke` and `c1_baseline_proxy`, 18 unit tests passing, local smoke on Qwen2.5-0.5B passes end to end (about 3 min on CPU; numbers meaningless, the 0.5B judge rates everything 1.0).
+- Found in the organizers' code: baseline repo has no steering code; scoring = fastText lid218 (P>=0.9) + Qwen3-8B judge, LSS = harmonic of the means; DiffMean = unit(mu_tgt - mu_src), one layer, all positions (from d-gurgurov/CLaS-Bench). Details in README and RESEARCH.md.
+- Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages. Ours: none yet.
 
 ## Next step
-- Confirm format and registration deadline; ask organizers about gray zones (LoRA, prompt rewriting). Drop if unverified by 31 Dec.
+- Get an HF token (Kaggle secret HF_TOKEN) or the weights as Kaggle Models inputs; then, with approval, run C1 (`STAGE=c1_baseline_proxy`) first on Qwen2.5-7B, then on Llama and tiny-aya. Send docs/ORGANIZER_QUESTIONS.md (needs approval). Freeze PROTOCOL.md before the first C1 session.
 
 ## Open questions and unverified items
-- Everything about the submission runner.
+- Everything about the submission runner (format, runtime limit, how vectors are bundled): question 6 in docs/ORGANIZER_QUESTIONS.md.
+- LoRA / trained intervention module, probes during generation, target-language ID visible to the code: questions 1-3 in docs/ORGANIZER_QUESTIONS.md. The primary method is therefore a pure inference-time hook with fixed vectors and probes.
+- Both required models are gated on Hugging Face and the Kaggle session has no token (README, section Running the real models). tiny-aya-global behaviour under steering is unknown.
+- Proxy judge (Qwen2.5-7B 4-bit, logit mode) is not the organizers' Qwen3-8B: how well it ranks configs like the official scorer is untested.
