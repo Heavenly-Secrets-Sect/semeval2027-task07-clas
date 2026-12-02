@@ -76,7 +76,7 @@ def test_probe_separable():
 def test_lape_selection_shapes():
     g = torch.Generator().manual_seed(0)
     L_, I, nl = 3, 200, 4
-    over = torch.rand(L_, I, nl, generator=g) * 0.3
+    over = 0.1 + 0.1 * torch.rand(L_, I, nl, generator=g)
     over[1, :10, 2] = 0.99          # neurons 0..9 of layer 1 fire only for language 2
     ls = {"codes": list("abcd"), "over": over, "mean_act": torch.rand(L_, I, nl, generator=g)}
     sel = select_neurons(ls, top_rate=0.02, filter_rate=0.9, bar_rate=0.9)
