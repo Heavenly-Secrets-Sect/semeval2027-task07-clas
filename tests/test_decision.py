@@ -108,6 +108,14 @@ def test_manual_loop_matches_hf_generate_with_left_padding():
     assert mine == hf_ref(m, tok, ITEMS, 6)
 
 
+def test_manual_loop_applies_the_models_repetition_penalty_like_hf_generate():
+    # Qwen2.5-Instruct ships repetition_penalty=1.05 and model.generate applies it even when greedy
+    m, tok = tiny_model(), FakeTok()
+    m.generation_config.repetition_penalty = 1.5
+    mine = generate_decision(m, tok, ITEMS, None, Arm(name="n", family="n", alpha=0.0), max_new_tokens=6, batch_size=3)
+    assert mine == hf_ref(m, tok, ITEMS, 6)
+
+
 def test_decision_window_limits_hook_calls_and_gate_trace():
     m, tok, st = tiny_model(), FakeTok(), make_stats()
     arm = Arm(name="a", family="a", alpha=6.0, steps_k=2, gate=True, heads=True, beta=0.0, layer=1, seed=1)

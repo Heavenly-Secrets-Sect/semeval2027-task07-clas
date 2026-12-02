@@ -249,6 +249,7 @@ def generate_decision(model, tok, items: list, ctrl: Optional[DecisionController
     eos = _eos_ids(model, tok)
     kw = _logits_kw(model)
     pad = tok.pad_token_id
+    rep = float(getattr(getattr(model, "generation_config", None), "repetition_penalty", None) or 1.0)   # Qwen2.5-Instruct ships 1.05; model.generate applies it even when greedy
     done = 0
     for s in range(0, len(order), batch_size):
         b = order[s:s + batch_size]
@@ -260,6 +261,8 @@ def generate_decision(model, tok, items: list, ctrl: Optional[DecisionController
         pos = (am.cumsum(-1) - 1).clamp_min(0)
         last_pos = pos[:, -1:]
 
+        st = {"seen": None}   # tokens already in the prompt or generated, for HF's repetition penalty
+
         def fwd(inp, mask, posids, cache, scope):
             if ctrl is not None:
                 ctrl.scope = scope
@@ -267,7 +270,12 @@ def generate_decision(model, tok, items: list, ctrl: Optional[DecisionController
                       use_cache=True, **kw)
             if ctrl is not None:
                 ctrl.scope = "none"
-            return o.logits[:, -1].float().log_softmax(-1).to(dev), o.past_key_values   # logits sit on the last GPU (device_map=auto)
+            lg = o.logits[:, -1].float().to(dev)   # logits sit on the last GPU (device_map=auto)
+            if rep != 1.0:   # same rule as transformers' RepetitionPenaltyLogitsProcessor, on raw logits before softmax
+                if st["seen"] is None:
+                    st["seen"] = torch.zeros(lg.shape, dtype=torch.bool, device=dev).scatter_(1, ids, True)
+                lg = torch.where(st["seen"], torch.where(lg < 0, lg * rep, lg / rep), lg)
+            return lg.log_softmax(-1), o.past_key_values
 
         cache_i, cache_o = None, None
         gen = torch.full((B, max_new_tokens), pad, dtype=torch.long, device=dev)
@@ -296,6 +304,8 @@ def generate_decision(model, tok, items: list, ctrl: Optional[DecisionController
             nxt = lp.argmax(-1)
             nxt = torch.where(finished, torch.full_like(nxt, pad), nxt)
             gen[:, step] = nxt
+            if st["seen"] is not None:
+                st["seen"].scatter_(1, nxt[:, None], True)
             finished = finished | torch.isin(nxt, torch.tensor(sorted(eos), device=dev))
             if bool(finished.all()):
                 break

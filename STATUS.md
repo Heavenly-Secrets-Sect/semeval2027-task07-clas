@@ -30,3 +30,7 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 - c1-proxy-001 failed: the unquoted Norwegian code `no` in configs/c1_baseline_proxy.yaml parsed as False (validation fetch 404). Fixed by quoting.
 - c1-proxy-002 running: DiffMean/LAPE sweep and the gated + orthogonal variants with the local proxy (dev model Qwen2.5-7B-Instruct). Next: read results_sweep.csv, ranking.csv and drift_trace.csv from the zip.
 - Still blocked: the real Llama-3.1-8B-Instruct and tiny-aya-global are gated (need an HF token or Kaggle Models input); the organizer questions in docs/ORGANIZER_QUESTIONS.md are not sent.
+
+## C2 night notes (checker, 2026-12-03)
+- The manual decode loop now applies the model's `repetition_penalty` (Qwen2.5-Instruct ships 1.05) like `model.generate`; tested against HF on a tiny model. Still, C2 baselines come from a different decode path than C1: compare arms inside the same C2 session, not against C1 numbers, unless the smoke gate shows identical text.
+- The baseline mini-sweep now stops at the deadline. Pin `baseline:` in `configs/c2_night.yaml` once c1-proxy-005 is read.

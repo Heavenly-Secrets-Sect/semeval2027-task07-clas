@@ -248,8 +248,13 @@ def resolve_baseline(cfg, models, stats, flores, qs, lid, gens, scores, work: Pa
         bp.write_text(json.dumps({"layer": res[0], "alpha": res[1], "source": "pinned"}))
         return res
     arms = sweep_arms(cfg, n_layers)
+    arms_done = []
     for a in arms:
+        if arms_done and deadline is not None and time.time() > deadline:   # the mini-sweep must not eat the whole budget
+            break
         gen_arm(cfg, models, stats, flores, qs, a, gens, work)
+        arms_done.append(a)
+    arms = arms_done
     run_scoring(cfg, models, [a.name for a in arms], gens, scores, lid)
     rows, _ = summarize(cfg, scores, gens, [a.name for a in arms], cfg["_pairs"])
     best = max(rows, key=lambda r: (r["harmonic"], r["compliance"]))
