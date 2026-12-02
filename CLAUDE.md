@@ -12,7 +12,7 @@ This repo is public: never write private information (accounts, teammates, crede
 
 ## Commands
 - Test: `python -m pytest -q`; no local model runs (verify on Kaggle via c1_smoke); code in `src/clas_steer/`, configs in `configs/c1_*.yaml`
-- Run on Kaggle: publish a release; see `kaggle-run.yml` (round dispatched by the message-talisman bot). Pre-release = dry run.
+- Run on Kaggle: **read `../KAGGLE-RUNBOOK.md` first** (smoke stage before the real stage, never smoke-test or train on this Mac, every run_kaggle.sh must log and zip on failure). Publish a release; see `kaggle-run.yml` (round dispatched by the message-talisman bot). Pre-release = dry run.
 - Download result zips into `runs_inbox/`: see KB note `70_Van-hanh/kaggle-tai-ket-qua.md`.
 
 ## Hard rules
