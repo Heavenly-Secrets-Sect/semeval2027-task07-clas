@@ -16,6 +16,7 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 - Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages. Ours: none yet.
 
 ## Next step
+- C2 prepared 2026-12-03 (NOT launched): stage `c2_night` (Fox-style heads / decision steps / conflict gate; card in cycles.md, code in src/clas_steer/decision.py and c2_stage.py, config configs/c2_night.yaml, kaggle-run.yml set to 2 sessions). Unit-tested on a tiny random model only; the Kaggle smoke gate at the start of each session is the first real check. Before releasing: pin `baseline:` to the C1 best if known, push, release.
 - Get an HF token (Kaggle secret HF_TOKEN) or the weights as Kaggle Models inputs; then, with approval, run C1 (`STAGE=c1_baseline_proxy`) first on Qwen2.5-7B, then on Llama and tiny-aya. Send docs/ORGANIZER_QUESTIONS.md (needs approval). Freeze PROTOCOL.md before the first C1 session.
 
 ## Open questions and unverified items

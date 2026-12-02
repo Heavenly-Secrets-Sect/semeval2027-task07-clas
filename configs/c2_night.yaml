@@ -1,0 +1,48 @@
+# C2: Fox-style decision-step steering ablation (heads / decision steps / conflict gate) on the dev model.
+# Session 1: base + none + heads + steps.  Session 2: base + none + gate + all three.  See cycles.md (C2).
+# No target-language instruction is ever placed in the prompt: all interventions are internal hooks.
+model: Qwen/Qwen2.5-7B-Instruct             # ungated dev model (Llama-3.1-8B / tiny-aya are gated: no HF token in sessions)
+judge_model: Qwen/Qwen2.5-7B-Instruct       # proxy judge, NOT the organizers' Qwen3-8B
+dtype: auto                                  # fp16 on T4
+quant: none                                  # head scoring needs plain o_proj weights: keep the generator un-quantised
+judge_quant: 4bit
+judge_mode: logit
+judge_batch: 4                               # 16 ran out of memory in the lq pass
+data_dir: data
+langs: ["ar", "de", "en", "es", "fr", "ja", "zh", "ru", "hi", "ko", "cs", "el", "fa", "vi", "uk", "mt", "no", "sw", "th", "tr"]   # quoted: unquoted no parses as False
+sources: [en, fr, ar]
+targets: [de, ja, ru, hi, ko, th, tr]
+n_sent: 256                                  # same as C1 so the baseline vectors are identical
+max_len: 64
+collect_batch: 16
+n_q: 20                                      # C1 used 12; more questions = tighter paired CI (compare to the in-session baseline only)
+max_new_tokens: 96
+batch_size: 32
+n_boot: 1000
+seeds: [42, 123, 2024]                       # seed = head-calibration sample; decoding is greedy (see PROTOCOL change log)
+budget_hours: 8                              # overridden by env BUDGET_HOURS if the launcher sets it
+gen_frac: 0.6                                # stop starting new generations after 60% of the budget
+score_frac: 0.85                             # stop starting new judge chunks after 85%
+score_chunk: 6
+smoke_gate: true
+plan: {1: [steps, heads], 2: [gate, all3]}
+# Baseline = C1 best DiffMean. Replace "auto" by {layer: 20, alpha: 8.0} from the C1 results (results_sweep.csv)
+# to skip the 6-arm mini-sweep. In auto mode each session runs the same deterministic mini-sweep.
+baseline: auto
+baseline_sweep: {layer_fracs: [0.5, 0.625, 0.75], alphas: [5, 8]}
+heads:
+  frac: 0.05                                 # top 5% of scored heads (layers >= layer_min_frac) are intervened
+  layer_min_frac: 0.4
+  n_calib: 96
+  calib_langs: [en, fr, ar]                  # FLORES train sentences as user turns; never the scoring questions
+  default_lang: en
+  betas: [0.5, 0.0]                          # attention-logit scale on selected heads (0 = uniform attention)
+  alone_beta: 0.5                            # diagnostic arm: head scale without the residual delta
+  batch: 8
+steps:
+  ks: [4]                                    # decision window: generated tokens 1..K
+  alpha_mult: [1.0, 2.0]                     # fewer positions are steered: also try a stronger delta
+gate:
+  taus: [0.05, 0.3]
+  lam_min: 0.1
+all3: {beta: 0.5, k: 4, alpha_mult: [1.0, 2.0], taus: [0.05, 0.3]}

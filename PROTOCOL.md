@@ -1,5 +1,5 @@
 # PROTOCOL: semeval2027-task07-clas
-Version: v1-draft (set at Khởi động; bump to v2 at Chốt). Frozen: NOT YET. Freeze (date + commit) before the first C1 Kaggle session is launched.
+Version: v1-draft (set at Khởi động; bump to v2 at Chốt). Frozen: NOT YET (as of 2026-12-03 the header still says so; **unverified** whether a freeze commit was recorded before the C1 rounds). Freeze (date + commit) before the first C1 Kaggle session is launched.
 
 ## Frozen evaluation protocol (changes go in the log below, never silently)
 - Primary metric and tie-break: LSS_proxy = harmonic mean of language compliance (LFS, fastText lid218, P>=0.9 + CJK script fallback), query relevance (OR) and language quality (LQ), the last two from a local LLM judge, scores 0/1/2 divided by 2; means over all items, then harmonic mean, exactly as the organizers' `evaluate.py`. Tie-break: higher compliance, then higher relevance. The proxy is NOT the official score: judge model and prompt format differ (see README), so only paired differences between configs are interpreted.
@@ -21,3 +21,5 @@ Version: v1-draft (set at Khởi động; bump to v2 at Chốt). Frozen: NOT YET
 | Date | What changed | Why | Had results been seen? | Effect on conclusions |
 |---|---|---|---|---|
 | 2026-12-02 | Filled the protocol fields (metric, grouping, selection rule, hypotheses, budget) | C1 tooling built; no GPU result exists yet (only a 0.5B smoke run with a meaningless judge) | No | none |
+| 2026-12-03 | C2 (stage `c2_night`): (a) seeds 42/123/2024 only seed the head-calibration sample; decoding stays greedy, so arms without heads have no seed variance. "1 seed SD" for the C2 kill criterion = max(SD over the 3 seeds of the arm family, SD of the paired question-bootstrap difference to the in-session baseline). (b) n_q = 20 questions per language for C2 (C1: 12), compared only with the baseline re-run in the same session. (c) Four new variants (head-level attention scale, decision-step window, conflict-gated mixing, all three) are counted as EXPLORATORY and are not added to the 8-variant budget; no p-values. (d) Best-of-grid per component is chosen on the same questions: optimistic, so a "survive" needs a fresh-question confirmation before it is adopted. | Fox-style idea to test (cycle C2); C1 round c1-proxy-005 was still running, so the C1 best (layer, alpha) is pinned only if the orchestrator fills `baseline:` in configs/c2_night.yaml, else each session runs a 6-arm mini-sweep | No (no C2 result exists; C1 numbers were not read) | none yet |
+

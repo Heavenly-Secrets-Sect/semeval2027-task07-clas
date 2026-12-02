@@ -5,7 +5,9 @@
 # STAGE=smoke              GPU + info check only (default in kaggle-run.yml)
 # STAGE=c1_smoke           whole C1 loop on Qwen2.5-0.5B-Instruct (minutes)
 # STAGE=c1_baseline_proxy  C1: DiffMean/LAPE sweep + gated/orthogonal variants + proxy scoring (hours)
-# Optional env: CLAS_MODEL, CLAS_JUDGE (override model ids or local /kaggle/input/... paths),
+# STAGE=c2_night          C2: Fox-style decision-step steering ablation; session 1 = base+heads+steps, 2 = base+gate+all3
+# Optional env: BUDGET_HOURS (stage stops starting arms near it; default from the yaml),
+#                CLAS_MODEL, CLAS_JUDGE (override model ids or local /kaggle/input/... paths),
 #               HF_TOKEN (or a Kaggle secret named HF_TOKEN) for gated models.
 set -euo pipefail
 SESSION="${1:?session}"
@@ -28,7 +30,7 @@ case "$STAGE" in
     echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$WORK/info.txt"
     ZIPDIR="$WORK"
     ;;
-  c1_smoke|c1_baseline_proxy)
+  c1_smoke|c1_baseline_proxy|c2_night)
     PIPLOG="$WORK/pip_install.log"
     if ! pip install -q -r requirements.txt >"$PIPLOG" 2>&1; then
       tail -n 40 "$PIPLOG" >&2
@@ -48,12 +50,13 @@ case "$STAGE" in
     echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$ZIPDIR/info.txt"
     cp "$PIPLOG" "$ZIPDIR/pip_install.log" 2>/dev/null || true
     set +e
-    python -m clas_steer.stages "$STAGE" --config "configs/$STAGE.yaml" --out "$ZIPDIR" --work "$SDIR" \
+    python -m clas_steer.stages "$STAGE" --config "configs/$STAGE.yaml" --out "$ZIPDIR" --work "$SDIR" --session "$SESSION" \
       ${GPUFLAG[@]+"${GPUFLAG[@]}"} ${EXTRA[@]+"${EXTRA[@]}"} 2>&1 | tee "$ZIPDIR/stage.log"
     RC=${PIPESTATUS[0]}
     set -e
     if [ "$RC" -ne 0 ]; then
       # keep partial artefacts for debugging, still exactly one zip, and fail the session
+      cp "$WORK/session.log" "$SDIR/session.log" 2>/dev/null || true
       ( cd "$SDIR" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . )   # whole stage dir: generations survive a failed judge pass
       echo "stage $STAGE failed rc=$RC" >&2; exit "$RC"
     fi
@@ -62,5 +65,6 @@ case "$STAGE" in
     echo "unknown STAGE=$STAGE" >&2; exit 3 ;;
 esac
 
+cp "$WORK/session.log" "$ZIPDIR/session.log" 2>/dev/null || true
 ( cd "$ZIPDIR" && zip -qr "$OUT/${STAGE}_s${SESSION}.zip" . )
 ls -l "$OUT"

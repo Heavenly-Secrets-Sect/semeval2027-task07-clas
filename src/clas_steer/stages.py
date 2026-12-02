@@ -404,7 +404,8 @@ def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool =
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["c1_smoke", "c1_baseline_proxy"])
+    ap.add_argument("stage", choices=["c1_smoke", "c1_baseline_proxy", "c2_night"])
+    ap.add_argument("--session", type=int, default=1, help="c2_night: session number selects the arm shard")
     ap.add_argument("--config", default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", required=True)
@@ -413,6 +414,9 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     cfgp = a.config or f"configs/{a.stage}.yaml"
     try:
+        if a.stage == "c2_night":
+            from .c2_stage import run as run_c2
+            return run_c2(a.stage, cfgp, Path(a.out), Path(a.work), a.session, a.require_gpu, a.set)
         return run(a.stage, cfgp, Path(a.out), Path(a.work), a.require_gpu, a.set)
     except Exception as e:  # noqa: BLE001
         import traceback

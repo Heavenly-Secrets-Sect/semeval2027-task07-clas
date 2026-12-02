@@ -1,8 +1,9 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 1
+sessions: 2            # session 1: base+none+heads+decision-steps; session 2: base+none+gate+all three
 accelerator: gpu       # 2 x Tesla T4
 internet: true         # needed to clone the repo, pip and download models/datasets
-budget_hours: 4        # c1_baseline_proxy (~2-2.5 h wall on 2xT4); resume-safe
+budget_hours: 8        # c2_night: ~3 h wall expected per session (unmeasured); stops starting arms at 60% (gen) / 85% (judge) of the budget
+est_hours: 3
 setup: ""
-run: "STAGE=c1_baseline_proxy bash run_kaggle.sh {session}"
+run: "STAGE=c2_night bash run_kaggle.sh {session}"
