@@ -3,6 +3,6 @@ notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
 sessions: 1
 accelerator: gpu       # 2 x Tesla T4
 internet: true         # needed to clone the repo, pip and download models/datasets
-budget_hours: 1        # c1_smoke; raise per stage once it passes
+budget_hours: 4        # c1_baseline_proxy (~2-2.5 h wall on 2xT4); resume-safe
 setup: ""
-run: "STAGE=c1_smoke bash run_kaggle.sh {session}"
+run: "STAGE=c1_baseline_proxy bash run_kaggle.sh {session}"
