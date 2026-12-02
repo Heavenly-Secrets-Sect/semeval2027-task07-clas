@@ -1,0 +1,11 @@
+# Kaggle/local runtime for clas_steer (torch comes preinstalled on Kaggle; install it yourself locally)
+numpy
+pandas
+pyarrow
+pyyaml
+huggingface_hub>=0.23
+transformers>=4.45,<5
+accelerate>=0.33
+bitsandbytes>=0.43; platform_system == "Linux"
+fasttext-wheel>=0.9.2
+pytest

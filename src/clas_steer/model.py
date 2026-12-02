@@ -14,7 +14,8 @@ DTYPES = {"fp16": torch.float16, "float16": torch.float16, "bf16": torch.bfloat1
 def resolve_dtype(name: str, device: str = "cuda") -> torch.dtype:
     if name == "auto":
         if device == "cuda" and torch.cuda.is_available():
-            return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            # native bf16 needs sm80+ (A100/H100); T4 (sm75) only emulates it slowly -> fp16 there
+            return torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
         return torch.float32
     return DTYPES[name]
 

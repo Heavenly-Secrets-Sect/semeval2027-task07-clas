@@ -137,8 +137,8 @@ def run_generation(cfg, models: Models, stats, lstats_path, qs, spec: Spec, gens
     ctrl = None
     trace = []
     if spec.kind in ("none", "prompt"):
-        if spec.kind == "none" and spec.name == "none" and cfg.get("trace", True) and cfg["sweep"]["layers"][0] in stats.probes:
-            sc = SteerConfig(layers=[cfg["sweep"]["layers"][0]], alpha=0.0)   # monitor-only controller
+        if spec.kind == "none" and spec.name == "none" and cfg.get("trace", True) and cfg["sweep"]["layers"][len(cfg["sweep"]["layers"]) // 2] in stats.probes:
+            sc = SteerConfig(layers=[cfg["sweep"]["layers"][len(cfg["sweep"]["layers"]) // 2]], alpha=0.0)   # monitor-only controller
             ctrl = SteeringController(stats, sc, record_trace=True).attach(model)
         else:
             ctrl = None
@@ -264,8 +264,23 @@ def git_sha():
 
 
 # ----------------------------------------------------------------------------------------------
-def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool = False) -> int:
+def resolve_layers(cfg):
+    """sweep.layer_fracs -> absolute layer ids from the model config (no weights downloaded)."""
+    sw = cfg["sweep"]
+    if "layers" not in sw:
+        from transformers import AutoConfig
+        n = AutoConfig.from_pretrained(cfg["model"], token=get_token()).get_text_config().num_hidden_layers
+        sw["layers"] = sorted({min(n - 1, max(0, round(f * n))) for f in sw["layer_fracs"]})
+        log(f"{cfg['model']}: {n} layers -> sweep layers {sw['layers']}")
+    if cfg.get("probe_layers", "auto") == "auto":
+        cfg["probe_layers"] = list(sw["layers"])
+
+
+def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool = False, overrides=()) -> int:
     cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    for kv in overrides:
+        k, v = kv.split("=", 1)
+        cfg[k] = yaml.safe_load(v)
     cfg["_stage"] = stage
     if require_gpu and not torch.cuda.is_available():
         log("no CUDA GPU visible"); return 2
@@ -279,6 +294,16 @@ def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool =
     for m in {cfg["model"], cfg.get("judge_model", cfg["model"])}:
         log(f"preflight {m}: {preflight_model(m, token)}")
 
+    resolve_layers(cfg)
+    if cfg.get("dtype_check"):
+        from .dtype_check import run as dtype_run
+        dc = cfg["dtype_check"]
+        try:
+            dtype_run(dc["model"], cfg.get("data_dir", "data"), tuple(dc.get("dtypes", ["fp32", "bf16", "fp16"])),
+                      device=cfg.get("device") or pick_device(), langs=tuple(dc.get("langs", ["en", "de", "fr"])),
+                      out_csv=out / "dtype_check.csv", token=token, log=log)
+        except Exception as e:  # noqa: BLE001  (diagnostic only, never fatal)
+            log(f"dtype_check failed (non-fatal): {type(e).__name__}: {e}")
     data_dir = cfg.get("data_dir", "data")
     codes = cfg["langs"]
     download(data_dir, codes)
@@ -314,7 +339,6 @@ def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool =
     specsA = build_specs_A(cfg)
     for s in specsA:
         run_generation(cfg, models, stats, lp, qs, s, gens)
-    models.free()
     run_scoring(cfg, models, [s.name for s in specsA], gens, scores, lid)
     rowsA, _ = summarize(cfg, scores, gens, [s.name for s in specsA], cfg["_pairs"])
     dm = [r for r in rowsA if r["kind"] == "diffmean"]
@@ -326,7 +350,6 @@ def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool =
     specsB = build_specs_B(cfg, best_sc) if cfg.get("variants") else []
     for s in specsB:
         run_generation(cfg, models, stats, lp, qs, s, gens)
-    models.free()
     allspecs = specsA + specsB
     run_scoring(cfg, models, [s.name for s in allspecs], gens, scores, lid)
     models.free()
@@ -386,10 +409,11 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--require-gpu", action="store_true")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a config key (yaml value)")
     a = ap.parse_args(argv)
     cfgp = a.config or f"configs/{a.stage}.yaml"
     try:
-        return run(a.stage, cfgp, Path(a.out), Path(a.work), a.require_gpu)
+        return run(a.stage, cfgp, Path(a.out), Path(a.work), a.require_gpu, a.set)
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()

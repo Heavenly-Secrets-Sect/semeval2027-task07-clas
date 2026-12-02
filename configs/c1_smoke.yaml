@@ -21,3 +21,4 @@ prompt_reference: true
 sweep: {layers: [10, 14], alphas: [2, 6]}
 lape: {rates: [3], strengths: [1.0]}
 variants: {alpha_mult: [1.0], orth_k: 4, gate_floor: 0.1}
+dtype_check: {model: Qwen/Qwen2.5-0.5B-Instruct, dtypes: [fp32, bf16, fp16], langs: [en, de, fr]}

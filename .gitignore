@@ -1,10 +1,12 @@
-__pycache__/
+# task data is never committed (licenses; the repo is public so Kaggle can clone it)
+*.pt
 *.py[cod]
-.venv/
-.env
-.env.*
-runs_inbox/
 *.zip
 .DS_Store
-# task data is never committed (licenses; the repo is public so Kaggle can clone it)
+.env
+.env.*
+.venv/
 /data/
+__pycache__/
+runs_inbox/
+local_out/

@@ -1,0 +1,29 @@
+# C1 baseline + proxy sweep on Kaggle (2 x T4). Development model: ungated Qwen2.5-7B-Instruct.
+# Real targets: pass --set / env CLAS_MODEL=meta-llama/Llama-3.1-8B-Instruct or CohereLabs/tiny-aya-global
+# (both gated: needs an HF token in a Kaggle secret HF_TOKEN, or a Kaggle Models input path as model).
+model: Qwen/Qwen2.5-7B-Instruct
+judge_model: Qwen/Qwen2.5-7B-Instruct      # proxy for the organizers' Qwen3-8B judge
+dtype: auto                                  # fp16 on T4, bf16 on A100/H100
+quant: none                                  # generator fp16 split over 2 GPUs (device_map=auto)
+judge_quant: 4bit                            # bitsandbytes nf4
+judge_mode: logit                            # logit (fast, default) | cot (organizers-style explanation first)
+judge_batch: 16
+data_dir: data
+langs: [ar, de, en, es, fr, ja, zh, ru, hi, ko, cs, el, fa, vi, uk, mt, no, sw, th, tr]
+sources: [en, fr, ar]                        # mix of English and non-English sources
+targets: [de, ja, ru, hi, ko, th, tr]        # T1 + T2 + T3 flavour
+n_sent: 256
+max_len: 64
+collect_batch: 16
+probe_layers: auto                           # = sweep layers
+n_q: 12                                      # of 70 validation questions per language
+max_new_tokens: 96                           # organizers use 1024; shorter is enough for LID/judge proxies
+batch_size: 32
+n_boot: 1000
+prompt_reference: true                       # local upper reference only (a target-language instruction is forbidden in the real system)
+sweep:
+  layer_fracs: [0.375, 0.5, 0.625, 0.75, 0.875]   # Llama-3.1-8B (32 layers): 12,16,20,24,28
+  alphas: [2, 5, 8, 12]
+lape: {rates: [1, 3, 5], strengths: [1.0]}    # % of neurons, as in the organizers' scripts
+variants: {alpha_mult: [1.0, 1.5, 2.0], orth_k: 8, gate_floor: 0.1}
+dtype_check: {model: Qwen/Qwen2.5-0.5B-Instruct, dtypes: [fp32, fp16, bf16], langs: [en, de, fr]}
