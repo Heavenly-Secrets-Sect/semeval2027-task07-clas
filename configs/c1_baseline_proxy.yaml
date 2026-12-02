@@ -9,7 +9,7 @@ judge_quant: 4bit                            # bitsandbytes nf4
 judge_mode: logit                            # logit (fast, default) | cot (organizers-style explanation first)
 judge_batch: 16
 data_dir: data
-langs: [ar, de, en, es, fr, ja, zh, ru, hi, ko, cs, el, fa, vi, uk, mt, no, sw, th, tr]
+langs: ["ar", "de", "en", "es", "fr", "ja", "zh", "ru", "hi", "ko", "cs", "el", "fa", "vi", "uk", "mt", "no", "sw", "th", "tr"]   # quoted: unquoted no parses as False in YAML
 sources: [en, fr, ar]                        # mix of English and non-English sources
 targets: [de, ja, ru, hi, ko, th, tr]        # T1 + T2 + T3 flavour
 n_sent: 256
