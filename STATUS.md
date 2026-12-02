@@ -11,7 +11,7 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 
 ## Current state
 - Phase: Dựng công cụ cho C1 (tooling built and tested locally; no Kaggle session launched).
-- Built (2026-12-02): `src/clas_steer/` (DiffMean + LAPE + probe-gated alpha + content-orthogonal projection + source ablation as hooks), local proxy scorer (organizers' LID and rubrics, local judge, bootstrap, pairwise ranking), stages `c1_smoke` and `c1_baseline_proxy`, 18 unit tests passing, local smoke on Qwen2.5-0.5B passes end to end (about 3 min on CPU; numbers meaningless, the 0.5B judge rates everything 1.0).
+- Built (2026-12-02): `src/clas_steer/` (DiffMean + LAPE + probe-gated alpha + content-orthogonal projection + source ablation as hooks), local proxy scorer (organizers' LID and rubrics, local judge, bootstrap, pairwise ranking), stages `c1_smoke` and `c1_baseline_proxy`, 18 unit tests (tiny random models). The end-to-end loop is NOT verified: it must be run via the Kaggle stage `c1_smoke` (orchestrator launches it).
 - Found in the organizers' code: baseline repo has no steering code; scoring = fastText lid218 (P>=0.9) + Qwen3-8B judge, LSS = harmonic of the means; DiffMean = unit(mu_tgt - mu_src), one layer, all positions (from d-gurgurov/CLaS-Bench). Details in README and RESEARCH.md.
 - Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages. Ours: none yet.
 

@@ -30,9 +30,8 @@ Our proxy (`lid.py` is identical; the judge differs): `judge_mode=logit` forces 
 
 ## Commands
 ```bash
-python -m pytest -q                      # unit tests (hooks, dtype, gate, orthogonality, LID, bootstrap, LAPE)
-bash scripts/local_smoke.sh              # tests + the whole C1 loop on Qwen2.5-0.5B-Instruct, CPU, about 3 min
-python -m clas_steer.dtype_check --model Qwen/Qwen2.5-0.5B-Instruct --device cuda   # fp32 / bf16 / fp16 agreement
+python -m pytest -q                      # unit tests on tiny random models (no downloads, seconds)
+# the whole C1 loop is verified only through the Kaggle stage c1_smoke (no local model runs)
 ```
 Kaggle stages (via `run:` in `kaggle-run.yml`; every stage is resume-safe, writes exactly one zip to `$CI_OUTPUT_DIR`, exits non-zero on failure or missing GPU; a failed stage leaves `<stage>_s<k>_FAILED.zip`):
 ```yaml
@@ -49,7 +48,7 @@ Checked against the Hugging Face API on 2026-12-02: `meta-llama/Llama-3.1-8B-Ins
 Also gated: the organizers' FLORES source `openlanguagedata/flores_plus`; we use the ungated mirror `mteb/flores` (same FLORES-200 sentences, dev + devtest = 2009 per language). Everything else runs with ungated models; `Qwen/Qwen2.5-7B-Instruct` is the development stand-in.
 
 ## Dtype
-All steering maths runs in fp32 inside the hook and is cast back to the layer dtype; fp16 results are clamped to the finite range. `dtype: auto` picks bf16 on A100/H100 (compute capability 8+) and fp16 on T4. Local check on Qwen2.5-0.5B (CPU, gate + orthogonal + ablation at layer 14, alpha 5): all finite; top-1 agreement with fp32 over prompt positions 98 % for both bf16 and fp16, max |delta logit| 4.3 (bf16) vs 0.49 (fp16); greedy text diverges after a few tokens in both, as expected from rounding. The same check runs on the GPU as part of `c1_baseline_proxy`.
+All steering maths runs in fp32 inside the hook and is cast back to the layer dtype; fp16 results are clamped to the finite range. `dtype: auto` picks bf16 on A100/H100 (compute capability 8+) and fp16 on T4. The fp32/bf16/fp16 agreement check (`dtype_check.py`) runs on the GPU as part of `c1_smoke` and `c1_baseline_proxy` and writes `dtype_check.csv`; unit tests cover bf16/fp16 closeness to fp32 and fp16 overflow clamping on a tiny random model.
 
 ## Results
-_(table to be filled from verified runs: metric, seeds, baseline)_ Only a 0.5B smoke run exists (judge too weak to mean anything); no GPU result yet.
+_(table to be filled from verified runs: metric, seeds, baseline)_ No result yet; the pipeline has not been verified on Kaggle.

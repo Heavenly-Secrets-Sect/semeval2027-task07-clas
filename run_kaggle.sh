@@ -3,7 +3,7 @@
 # Launcher clones the repo into /kaggle/temp/repo; nothing is installed yet.
 #
 # STAGE=smoke              GPU + info check only (default in kaggle-run.yml)
-# STAGE=c1_smoke           whole C1 loop on Qwen2.5-0.5B-Instruct (minutes; also runs locally with ALLOW_NO_GPU=1)
+# STAGE=c1_smoke           whole C1 loop on Qwen2.5-0.5B-Instruct (minutes)
 # STAGE=c1_baseline_proxy  C1: DiffMean/LAPE sweep + gated/orthogonal variants + proxy scoring (hours)
 # Optional env: CLAS_MODEL, CLAS_JUDGE (override model ids or local /kaggle/input/... paths),
 #               HF_TOKEN (or a Kaggle secret named HF_TOKEN) for gated models.
