@@ -4,6 +4,7 @@ from __future__ import annotations
 import torch
 
 
+@torch.enable_grad()
 def fit_probe(X: torch.Tensor, y: torch.Tensor, n_classes: int, steps: int = 150, wd: float = 1e-3,
               lr: float = 0.05, val_frac: float = 0.15, seed: int = 0, device: str = "cpu") -> dict:
     """X [N,d] (any float dtype), y [N] long. Features are standardised then folded back into W,b so
