@@ -14,6 +14,9 @@ OUT="${CI_OUTPUT_DIR:-/kaggle/working}"
 WORK="${CI_WORK_DIR:-/kaggle/temp/work}"
 cd "$(dirname "$0")"
 mkdir -p "$OUT" "$WORK"
+# keep everything the session prints, and on ANY failure leave a zip with it
+exec > >(tee -a "$WORK/session.log") 2>&1
+trap 'rc=$?; if [ $rc -ne 0 ] && ! ls "$OUT"/*.zip >/dev/null 2>&1; then ( cd "$WORK" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . ) || true; fi' EXIT
 
 if [ "${ALLOW_NO_GPU:-0}" != "1" ]; then
   nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
