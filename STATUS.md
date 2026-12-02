@@ -23,3 +23,9 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 - LoRA / trained intervention module, probes during generation, target-language ID visible to the code: questions 1-3 in docs/ORGANIZER_QUESTIONS.md. The primary method is therefore a pure inference-time hook with fixed vectors and probes.
 - Both required models are gated on Hugging Face and the Kaggle session has no token (README, section Running the real models). tiny-aya-global behaviour under steering is unknown.
 - Proxy judge (Qwen2.5-7B 4-bit, logit mode) is not the organizers' Qwen3-8B: how well it ranks configs like the official scorer is untested.
+
+## Kaggle runs (2026-12-02; see ../KAGGLE-RUNBOOK.md)
+- c1-smoke-001 failed in 37 s (pip could not build fasttext-wheel); c1-smoke-002 done in 0.35 h after fasttext was installed separately (numbers meaningless, tiny model).
+- c1-proxy-001 failed: the unquoted Norwegian code `no` in configs/c1_baseline_proxy.yaml parsed as False (validation fetch 404). Fixed by quoting.
+- c1-proxy-002 running: DiffMean/LAPE sweep and the gated + orthogonal variants with the local proxy (dev model Qwen2.5-7B-Instruct). Next: read results_sweep.csv, ranking.csv and drift_trace.csv from the zip.
+- Still blocked: the real Llama-3.1-8B-Instruct and tiny-aya-global are gated (need an HF token or Kaggle Models input); the organizer questions in docs/ORGANIZER_QUESTIONS.md are not sent.
