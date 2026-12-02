@@ -1,0 +1,23 @@
+# C1 smoke: whole loop on a tiny UNGATED model, runs locally (CPU/MPS). Numbers are meaningless.
+model: Qwen/Qwen2.5-0.5B-Instruct
+judge_model: Qwen/Qwen2.5-0.5B-Instruct
+device: cpu
+dtype: fp32
+quant: none
+judge_mode: logit
+data_dir: data
+langs: [en, de, fr, es, ru, ja]
+sources: [en, fr]
+targets: [de, ru, ja]
+n_sent: 48
+max_len: 48
+collect_batch: 16
+probe_layers: [10, 14]
+n_q: 4
+max_new_tokens: 40
+batch_size: 24
+n_boot: 200
+prompt_reference: true
+sweep: {layers: [10, 14], alphas: [2, 6]}
+lape: {rates: [3], strengths: [1.0]}
+variants: {alpha_mult: [1.0], orth_k: 4, gate_floor: 0.1}
