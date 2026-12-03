@@ -70,3 +70,46 @@ def pairwise_agreement(x, y) -> float:
             tot += 1
             agree += (dx > 0) == (dy > 0)
     return agree / tot if tot else float("nan")
+
+
+# ---- C3: items need not form a full pairs x questions grid (report pairs get different question ids) ----
+def question_counts(n_universe: int, B: int = 1000, seed: int = 0) -> np.ndarray:
+    """[B, n_universe] multiplicities of each question id in B bootstrap resamples (resample unit =
+    question id; all pairs of one question move together). Same counts for every arm -> paired deltas."""
+    idx = np.random.default_rng(seed).integers(0, n_universe, size=(B, n_universe))
+    out = np.zeros((B, n_universe))
+    for b in range(B):
+        out[b] = np.bincount(idx[b], minlength=n_universe)
+    return out
+
+
+def bootstrap_items(lfs, orr, lq, qpos, counts):
+    """lfs/orr/lq: [N] item scores in [0,1]; qpos: [N] index of each item's question in the universe.
+    Returns (lss [B], m_lfs [B], m_or [B], m_lq [B]): item means weighted by question multiplicity, then the
+    organizers' harmonic mean of the three means."""
+    W = counts[:, np.asarray(qpos)]                       # [B, N]
+    den = np.maximum(W.sum(1), 1e-12)
+    m = [(W @ np.asarray(a, dtype=float)) / den for a in (lfs, orr, lq)]
+    lo = np.minimum(np.minimum(m[0], m[1]), m[2])
+    h = np.where(lo <= 0, 0.0, 3.0 / (1 / np.maximum(m[0], 1e-12) + 1 / np.maximum(m[1], 1e-12) + 1 / np.maximum(m[2], 1e-12)))
+    return h, m[0], m[1], m[2]
+
+
+def kendall_tau(x, y) -> float:
+    """tau-a over pairs without ties in either list (= 2 * pairwise agreement - 1)."""
+    a = pairwise_agreement(list(x), list(y))
+    return float("nan") if a != a else 2 * a - 1
+
+
+def weighted_kappa(a, b, k: int = 3) -> float:
+    """Quadratic-weighted Cohen's kappa for integer ratings 0..k-1 (judge vs judge, item level)."""
+    a, b = np.asarray(a, dtype=int), np.asarray(b, dtype=int)
+    if len(a) == 0:
+        return float("nan")
+    O = np.zeros((k, k))
+    for i, j in zip(a, b):
+        O[i, j] += 1
+    w = np.array([[(i - j) ** 2 for j in range(k)] for i in range(k)], dtype=float) / (k - 1) ** 2
+    E = np.outer(O.sum(1), O.sum(0)) / O.sum()
+    den = (w * E).sum()
+    return float("nan") if den == 0 else float(1 - (w * O).sum() / den)

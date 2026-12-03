@@ -17,14 +17,20 @@ from .probe import fit_probe
 
 
 class LangStats:
-    def __init__(self, codes, lang_mean, lang_tokens, sem_mean, probes, meta):
+    def __init__(self, codes, lang_mean, lang_tokens, sem_mean, probes, meta, norm_stats=None):
         self.codes = list(codes)
+        self.norm_stats = norm_stats    # {"median": [L], "mean": [L]} per-token residual L2 norm (C3: alpha = ratio x median)
         self.lang_mean = lang_mean      # [nl, L, d] fp32
         self.lang_tokens = lang_tokens  # [nl]
         self.sem_mean = sem_mean        # [n_sent, L, d] fp32, mean over languages of sentence means
         self.probes = probes            # {layer: {"W","b","acc_val",...}}
         self.meta = meta
         self._basis: dict = {}
+
+    def layer_norm(self, layer: int, kind: str = "median") -> float:
+        if not self.norm_stats:
+            raise ValueError("stats were collected without token norms (pre-C3 cache): delete cache/stats.pt")
+        return float(self.norm_stats[kind][layer])
 
     @property
     def n_layers(self):
@@ -53,12 +59,14 @@ class LangStats:
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         torch.save({"codes": self.codes, "lang_mean": self.lang_mean, "lang_tokens": self.lang_tokens,
-                    "sem_mean": self.sem_mean, "probes": self.probes, "meta": self.meta}, path)
+                    "sem_mean": self.sem_mean, "probes": self.probes, "meta": self.meta,
+                    "norm_stats": self.norm_stats}, path)
 
     @classmethod
     def load(cls, path):
         d = torch.load(path, map_location="cpu", weights_only=False)
-        return cls(d["codes"], d["lang_mean"], d["lang_tokens"], d["sem_mean"], d["probes"], d["meta"])
+        return cls(d["codes"], d["lang_mean"], d["lang_tokens"], d["sem_mean"], d["probes"], d["meta"],
+                   d.get("norm_stats"))
 
 
 @torch.no_grad()
@@ -81,6 +89,7 @@ def collect_stats(model, tok, sentences: dict, probe_layers=(), n_sent: int = 25
     probe_X = {l: [] for l in probe_layers}
     probe_y = {l: [] for l in probe_layers}
     cur = {"li": 0, "off": 0}
+    norm_vals = [[] for _ in range(L)]                        # per-token residual norms (sink excluded), fp16 on CPU
 
     def make_hook(li):
         def hook(mod, args, out):
@@ -90,6 +99,8 @@ def collect_stats(model, tok, sentences: dict, probe_layers=(), n_sent: int = 25
             ssum = (hf * m[..., None]).sum(1)                 # [B,d]
             cnt = m.sum(1).clamp_min(1)
             state["sent"][:, li] = (ssum / cnt[:, None]).cpu()
+            nrm = hf.norm(dim=-1)                              # [B,S]
+            norm_vals[li].append(nrm[m > 0].half().cpu())
             if li in probe_X:
                 B, S = m.shape
                 k = min(probe_tokens_per_sent, S)
@@ -131,6 +142,12 @@ def collect_stats(model, tok, sentences: dict, probe_layers=(), n_sent: int = 25
             h.remove()
 
     lang_mean = (lang_sum / lang_cnt[:, None, None]).float()
+    norm_stats = {"median": [], "mean": [], "p90": []}
+    for li in range(L):
+        v = torch.cat(norm_vals[li]).float() if norm_vals[li] else torch.zeros(1)
+        norm_stats["median"].append(float(v.median()))
+        norm_stats["mean"].append(float(v.mean()))
+        norm_stats["p90"].append(float(torch.quantile(v[: 2_000_000], 0.9)))
     sem_mean = sem_sum / len(codes)
     probes = {}
     for l in probe_X:
@@ -141,4 +158,4 @@ def collect_stats(model, tok, sentences: dict, probe_layers=(), n_sent: int = 25
         log(f"probe layer {l}: val acc {p['acc_val']:.3f} (n={X.shape[0]})")
     m = {"n_sent": n_sent, "max_len": max_len, "d": d, "L": L}
     m.update(meta or {})
-    return LangStats(codes, lang_mean, lang_cnt.long(), sem_mean, probes, m)
+    return LangStats(codes, lang_mean, lang_cnt.long(), sem_mean, probes, m, norm_stats)

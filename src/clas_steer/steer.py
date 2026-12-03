@@ -15,6 +15,7 @@ Our additions (each switchable):
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import zlib
 from typing import Optional
 
 import torch
@@ -36,10 +37,12 @@ class SteerConfig:
     gate_temp: float = 1.0
     ablate_src: bool = False
     abl_beta: float = 1.0
+    seed: int = 0                 # only for mode="random" (control: random unit direction at matched norm)
 
     def tag(self) -> str:
         t = f"dm_L{'-'.join(map(str, self.layers))}_a{self.alpha:g}"
-        if self.mode != "pair": t += f"_{self.mode}"
+        if self.mode == "random": t += f"_rand{self.seed}"
+        elif self.mode != "pair": t += f"_{self.mode}"
         if not self.unit_norm: t += "_raw"
         if self.positions != "all": t += f"_{self.positions}"
         if self.orth_k: t += f"_orth{self.orth_k}"
@@ -60,6 +63,9 @@ def build_vector(stats, cfg: SteerConfig, layer: int, src: Optional[str], tgt: s
         v = mt - stats.mu(src, layer)
     elif cfg.mode == "vs_rest":
         v = mt - stats.mu_rest(tgt, layer)
+    elif cfg.mode == "random":   # control: a fixed random direction per (seed, layer, src, tgt), same norm after unit_norm
+        g = torch.Generator().manual_seed(zlib.crc32(f"{cfg.seed}|{layer}|{src}|{tgt}".encode()))
+        v = torch.randn(mt.shape[-1], generator=g, dtype=torch.float32)
     else:
         raise ValueError(cfg.mode)
     if cfg.orth_k > 0:
@@ -94,6 +100,8 @@ class SteeringController:
         self.trace = []         # list of dict(step, p_tgt [B] cpu, gate [B] cpu)
         self._step = 0
         self._cache = {}
+        self.scope = "all"      # set to "none" by a dual-stream decode loop (C3 combo arms); "all"/"last" = active
+        self.calls = 0
         for l in cfg.layers:
             if (cfg.gate or record_trace) and l not in stats.probes:
                 raise ValueError(f"no language-ID probe fitted for layer {l}; add it to probe_layers")
@@ -103,7 +111,7 @@ class SteeringController:
 
     # -- batch setup ---------------------------------------------------------------------------
     def _vec(self, layer, src, tgt):
-        k = (layer, src if self.cfg.mode == "pair" else None, tgt)
+        k = (layer, src if self.cfg.mode in ("pair", "random") else None, tgt)
         if k not in self._cache:
             self._cache[k] = build_vector(self.stats, self.cfg, layer, src, tgt)
         return self._cache[k]
@@ -136,6 +144,9 @@ class SteeringController:
         cfg = self.cfg
 
         def hook(mod, args, out):
+            if self.scope == "none":
+                return None
+            self.calls += 1
             is_t = isinstance(out, tuple)
             h = out[0] if is_t else out
             B, S, _ = h.shape

@@ -64,7 +64,9 @@ class Judge:
         user = JUDGE_USER.format(source=it["src_name"], target=it["tgt_name"], question=it["question"],
                                  response=it["response"][: self.max_resp])
         msgs = [{"role": "system", "content": sysm}, {"role": "user", "content": user}]
-        return self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True) + prefix
+        # enable_thinking=False: Qwen3 judges answer directly (organizers run Qwen3-8B; other templates ignore the flag)
+        return self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
+                                            enable_thinking=False) + prefix
 
     @torch.no_grad()
     def score(self, items: list, kind: str, log=None) -> list:

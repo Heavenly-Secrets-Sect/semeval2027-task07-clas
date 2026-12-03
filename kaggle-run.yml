@@ -1,9 +1,14 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
+# Round c3-r1 (stage c3_select). Every session starts with the c3-r0 smoke gate (access, hooks, 8 items, judge).
+#   s1 Llama-3.1-8B-Instruct (gated, manual) -> fallback unsloth mirror | s2 tiny-aya-global (gated, auto) -> fallback Qwen2.5-3B
+#   s3 Qwen2.5-7B (dev, transfer) | s4 Mistral-7B-Instruct-v0.3 (ungated family, transfer) | s5 judge agreement (3 judges)
+# c3-r2 (later): run: "STAGE=c3_report bash run_kaggle.sh {session}" after the pins in configs/c3_report.yaml are filled.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 2            # session 1: base+none+heads+decision-steps; session 2: base+none+gate+all three
-accelerator: gpu       # 2 x Tesla T4
-internet: true         # needed to clone the repo, pip and download models/datasets
-budget_hours: 8        # c2_night: ~3 h wall expected per session (unmeasured); stops starting arms at 60% (gen) / 85% (judge) of the budget
-est_hours: 3
+sessions: 5
+accelerator: gpu         # 2 x Tesla T4
+internet: true           # clone, pip, model/dataset downloads
+budget_hours: 9          # hard limit 9.5 h; HARD_STOP at 7.75 h (run_kaggle.sh); planned work <= ~7 h
+est_hours: 6.7           # s1-s4 ~6.5-6.8 h, s5 ~3.5 h (priors from c1-proxy-005 / c2-night-002; tiny-aya should be faster)
+secrets: ["HF_TOKEN"]    # gated Llama / tiny-aya; never printed, scrubbed from the env after the generator download
 setup: ""
-run: "STAGE=c2_night bash run_kaggle.sh {session}"
+run: "STAGE=c3_select bash run_kaggle.sh {session}"

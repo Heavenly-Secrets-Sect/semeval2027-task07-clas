@@ -4,7 +4,7 @@ Written 2026-12-03, before any result on the required models. This fixes the fra
 pre-registration); `PROTOCOL.md` stays the authority for the evaluation rules, and every change below that touches it
 needs a change-log entry there **before** the affected results are seen.
 
-Status words: DONE = numbers exist (round + value cited) | RUNNING = round in flight | TODO = future round named in §8.
+Status words: DONE = numbers exist (round + value cited) | RUNNING = round in flight | BUILT = code + config committed, round not released | TODO = future round named in §8.
 "Proxy" = our local scorer (fastText lid218 as the organizers + a local LLM judge); never the official score.
 
 ---
@@ -99,14 +99,14 @@ tracks; last column: official test LSS (after 31 Jan).
 
 | Row | System | Llama-3.1-8B | tiny-aya-global | Dev model Qwen2.5-7B (appendix only) |
 |---|---|---|---|---|
-| R0 | No steering (`none`) | TODO c3-r2 | TODO c3-r2 | DONE c1-proxy-005: LSS 0.000 (LFS 0.000, OR 0.889, LQ 0.669) |
-| R1 | Prompt reference "Respond in X" (forbidden; upper reference, not a submission) | TODO c3-r2 | TODO c3-r2 | DONE c1-proxy-005: 0.935 (LFS 0.988, OR 0.972, LQ 0.857) |
-| R2 | DiffMean, organizers' recipe, tuned (layer, alpha) | TODO c3-r1 select / c3-r2 report | TODO same | DONE but under-tuned: `dm_L10_a12` 0.657 (LFS 0.448, OR 0.935, LQ 0.792); best point is at the grid edge (lowest layer, largest alpha) |
-| R3 | LAPE, tuned rate | TODO c3-r1 / c3-r2 | TODO same | DONE `lape_r5_s1` 0.806 (LFS 0.833, OR 0.909, LQ 0.702); DiffMean - LAPE = -0.148 [-0.174, -0.121] |
-| R4 | Proposed (surviving components on top of R2) | TODO c3-r1 / c3-r2 | TODO same | C1 gate/orth variants never ran (OOM at phase B); C2 DONE c2-night-002: parked (vs in-session base L14 a8 = 0.231: steps K4 -0.163/-0.231, all3 -0.17..-0.23, heads b0 +0.016 [-0.012, +0.041], conflict gate tau 0.05 +0.010 [+0.000, +0.024]) |
+| R0 | No steering (`none`) | BUILT c3-r1 (select) / c3-r2 (report) | BUILT c3-r1 / c3-r2 | DONE c1-proxy-005: LSS 0.000 (LFS 0.000, OR 0.889, LQ 0.669) |
+| R1 | Prompt reference "Respond in X" (forbidden; upper reference, not a submission) | BUILT c3-r1 / c3-r2 | BUILT c3-r1 / c3-r2 | DONE c1-proxy-005: 0.935 (LFS 0.988, OR 0.972, LQ 0.857) |
+| R2 | DiffMean, organizers' recipe, tuned (layer, alpha) | BUILT c3-r1 select (norm-relative 4x5 grid) / c3-r2 report | BUILT same | DONE but under-tuned: `dm_L10_a12` 0.657 (LFS 0.448, OR 0.935, LQ 0.792); best point is at the grid edge (lowest layer, largest alpha) |
+| R3 | LAPE, tuned rate | BUILT c3-r1 (r1/3/5/8) / c3-r2 | BUILT same | DONE `lape_r5_s1` 0.806 (LFS 0.833, OR 0.909, LQ 0.702); DiffMean - LAPE = -0.148 [-0.174, -0.121] |
+| R4 | Proposed (surviving components on top of R2) | BUILT c3-r1 (gate x1/x1.5, orth, gate+orth; exploratory heads_b0, cgate) / c3-r2 | BUILT same | C1 gate/orth variants never ran (OOM at phase B); C2 DONE c2-night-002: parked (vs in-session base L14 a8 = 0.231: steps K4 -0.163/-0.231, all3 -0.17..-0.23, heads b0 +0.016 [-0.012, +0.041], conflict gate tau 0.05 +0.010 [+0.000, +0.024]) |
 | R5 | Official test score of the final submission | TODO after 31 Jan | TODO | n/a |
 
-Counts (required-model cells): DONE 0 / RUNNING 0 / TODO 10 (R0-R4 x 2 models) + R5. Dev-model rows: 5 DONE (R4 = C2 components only; C1 gate/orth still TODO c3-r1).
+Counts (required-model cells): DONE 0 / RUNNING 0 / BUILT 10 (R0-R4 x 2 models, c3-r1 + c3-r2, 2026-12-03) / TODO R5. Transfer rows (Qwen2.5-7B, Mistral-7B-Instruct-v0.3) BUILT in the same rounds. Dev-model rows: 5 DONE (R4 = C2 components only; C1 gate/orth still TODO c3-r1).
 
 Note on the Qwen numbers (now in `runs.csv` and the C1 card, 2026-12-03; recomputed from `scores/*.json`, identical): the C1 stage log of c1-proxy-005 shows that
 generation **and both judge passes finished** for all 25 phase-A configs (`judged or/lq for 25 configs`, `best DiffMean:
@@ -122,13 +122,13 @@ ingested into `runs.csv` (builder task) and the C1 card's kill check ("proxy rep
 
 | Id | Content | RQ | Status |
 |---|---|---|---|
-| A1 | Ablation on both models (T1+T2+T3 pooled, held-out q30-69): R4 full; minus each kept component (gate, orth, decision steps K=4, heads); R2 DiffMean; + random unit direction at matched norm (control: "is it the direction or just noise?"); `vs_rest` vector (no source language needed) vs `pair` | RQ2 | TODO c3-r2 (selection in c3-r1) |
+| A1 | Ablation on both models (T1+T2+T3 pooled, held-out q30-69): R4 full; minus each kept component (gate, orth, decision steps K=4, heads); R2 DiffMean; + random unit direction at matched norm (control: "is it the direction or just noise?"); `vs_rest` vector (no source language needed) vs `pair` | RQ2 | BUILT c3-r2 (`proposed_no_<c>`, rand_dir_s42, vs_rest; selection rows in c3-r1) |
 | A1-dev | Same components on Qwen2.5-7B (selection questions only; exploratory) | RQ2 | C2 DONE c2-night-002 (cycles.md C2 table; parked: steps/all3 negative, heads b0 and conflict gate marginal at a weak base, LFS 0.095). C1 gate/orth: TODO c3-r1 (phase B never ran) |
-| F1 | Trade-off curve: LFS, OR, LQ and LSS vs alpha (norm-relative) at the best layer, one panel per model; LAPE rate as points | RQ3 | Qwen DONE (c1-proxy-005, 5 layers x 4 alphas, raw alpha); required models TODO c3-r1 |
-| F2 | Per-token drift: mean p_target (probe) and gate value vs generated-token index, steered vs unsteered (motivates gate / decision window) | RQ2/RQ3 | TODO c3-r1 (`drift_trace.csv`) |
-| T3 | Per-target LSS for T2 targets (low-resource), DiffMean vs R4, both models (H3) | RQ1/RQ2 | TODO c3-r2 |
-| T4 | Proxy validity: Kendall tau / pairwise agreement of system rankings between Qwen2.5-7B-logit, Qwen3-8B-logit and Qwen3-8B-CoT (organizers' prompt format) on the same generations | RQ3 | TODO c3-r1 (judge-only arm) |
-| T5 (appendix) | fp16 vs bf16/fp32 agreement (`dtype_check.csv`) and run-to-run rerun difference | method note | dtype DONE on a 0.5B smoke model (c1-smoke-002, numbers not inspected here); rerun TODO c3-r2 |
+| F1 | Trade-off curve: LFS, OR, LQ and LSS vs alpha (norm-relative) at the best layer, one panel per model; LAPE rate as points | RQ3 | Qwen DONE (c1-proxy-005, 5 layers x 4 alphas, raw alpha); required models + Qwen + Mistral BUILT c3-r1 (`f1_curve.csv`) |
+| F2 | Per-token drift: mean p_target (probe) and gate value vs generated-token index, steered vs unsteered (motivates gate / decision window) | RQ2/RQ3 | BUILT c3-r1 (96 tok) and c3-r2 (384 tok) (`drift_trace.csv`) |
+| T3 | Per-target LSS for T2 targets (low-resource), DiffMean vs R4, both models (H3) | RQ1/RQ2 | BUILT c3-r2 (`per_target_qwen3.csv`, `lss_t2`) |
+| T4 | Proxy validity: Kendall tau / pairwise agreement of system rankings between Qwen2.5-7B-logit, Qwen3-8B-logit and Qwen3-8B-CoT (organizers' prompt format) on the same generations | RQ3 | BUILT c3-r1: proxy vs Qwen3-logit on every session's arms (s1-s4) + all three judges in s5 (`judge_agreement.csv`) |
+| T5 (appendix) | fp16 vs bf16/fp32 agreement (`dtype_check.csv`) and run-to-run rerun difference | method note | dtype DONE on a 0.5B smoke model (c1-smoke-002, numbers not inspected here); rerun BUILT c3-r2 s5 |
 
 ## 7. Trial / test submission
 
@@ -175,6 +175,12 @@ criterion. Llama-3.1-8B fp16 (~16 GB) needs `device_map=auto` over both T4s like
 PROTOCOL change-log entry needed before c3-r1 (no results seen on these data): required models become the reference
 for H1-H3 (Qwen stays exploratory); held-out q30-69 for reporting; Qwen3-8B judge; norm-relative alpha grid; pair
 subsets fixed in a committed file; 384 tokens for the report.
+
+**Update 2026-12-03 (big round, builder): §8 steps 1-4 are now built as two rounds** (cycles.md C3): c3-r1 = 5 sessions
+(s1 Llama, s2 tiny-aya, s3 Qwen2.5-7B, s4 Mistral-7B-Instruct-v0.3 as a second ungated family, s5 three-judge agreement), each
+opening with the c3-r0 access/hook/judge gate; norm-relative grid moved one step lower (layer fractions 0.1875-0.5, ratios
+0.125-2); c3-r2 = held-out report on all four models + the noise rerun (old c3-r3) as s5. Budget ~30 + ~23 session-h
+(owner wants a generous round; decision D2 in the C3 card).
 
 ## 9. Risks, fallback story, owner decisions
 

@@ -1,0 +1,62 @@
+# C3 round c3-r1 (stage c3_select): selection on the required models + transfer rows + judge agreement.
+# Every session starts with the c3-r0 smoke gate (access, hooks, 8-item generation, judge load); set env
+# C3_SMOKE_ONLY=1 to run only that gate. No target-language instruction is ever in the prompt, except the
+# forbidden upper reference `prompt_ref` (never a submission candidate). See cycles.md C3 for H / kill rule.
+cycle: c3
+pairs_file: configs/c3_pairs.yaml      # fixed BEFORE any C3 run: 12 selection pairs (4 per track) x q0-29 = 360 items
+sessions:
+  1: {role: select, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct]}   # mirror = same weights, Llama 3.1 licence (owner decision D1)
+  2: {role: select, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct]}            # fallback is NOT the required model: size sibling only
+  3: {role: select, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], anchor: {layer: 10, alpha: 12}}       # dev model; anchor = C1 best dm_L10_a12 (raw alpha) on the new items
+  4: {role: select, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: []}                             # second ungated family (transfer row)
+  5: {role: agreement, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], limit_q: 10, judges: [proxy, qwen3, qwen3_cot]}   # RQ3 judge agreement, 120 items/arm
+judges:
+  proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}     # C1/C2 proxy (continuity)
+  qwen3: {id: Qwen/Qwen3-8B, quant: 4bit, mode: logit, batch: 4}                # organizers' judge model, thinking off
+  qwen3_cot: {id: Qwen/Qwen3-8B, quant: 4bit, mode: cot, batch: 8, cot_tokens: 200}   # organizers' format: explanation, then "Rating: [[s]]"
+primary_judge: proxy                   # selection judge (PROTOCOL v1 metric); Qwen3-8B re-scores every arm afterwards
+secondary_judges: [qwen3]
+quant: none                            # generator fp16 over 2 x T4 (device_map=auto); fp32 auto-fallback if fp16 overflows (<= 5e9 params)
+gen_dtype: auto
+fp32_max_params: 5.0e+9
+data_dir: data
+langs: ["ar", "de", "en", "es", "fr", "ja", "zh", "ru", "hi", "ko", "cs", "el", "fa", "vi", "uk", "mt", "no", "sw", "th", "tr"]   # quoted: unquoted no parses as False
+n_sent: 256
+max_len: 64
+collect_batch: 16
+max_new_tokens: 96
+batch_size: 32
+n_boot: 1000
+judge_chunk: 4                         # arms per judge job (one partial zip per job)
+grid:                                  # DiffMean: alpha = ratio x median per-token residual norm at the layer (FLORES, sink excluded)
+  layer_fracs: [0.1875, 0.28125, 0.375, 0.5]     # Llama/Mistral 32 L -> 6, 9, 12, 16; Qwen 28 L -> 5, 8, 10, 14 (C1 best L10 at the old lower edge)
+  ratios: [0.125, 0.25, 0.5, 1.0, 2.0]           # C1 alpha <= 5 gave LFS 0 and alpha 12 was still rising: wider, log-spaced
+  ratio_priority: [0.5, 1.0, 2.0, 0.25, 0.125]   # generation order, so a deadline cut leaves the most useful slice
+lape: {rates: [1, 3, 5, 8], first: 5, strength: 1.0}    # % of neurons; r5 = the C1 bar (0.806 on Qwen)
+components:                            # phase B, all at the pinned base (layer, alpha)
+  gate: {mults: [1.0, 1.5], floor: 0.1}          # H1 probe-gated alpha (gating lowers the mean push, so also x1.5)
+  orth_k: 8                                      # H2 content-orthogonal projection (top-8 content PCs)
+  vs_rest: true                                  # source-free vector (if the test runner hides the source language)
+  rand_dir: {seeds: [42, 123, 2024]}             # control: random unit direction at the same alpha
+  heads: {beta: 0.0, seeds: [42, 123, 2024], frac: 0.05, layer_min_frac: 0.4, n_calib: 96, calib_langs: [en, fr, ar], default_lang: en, batch: 8}   # exploratory (C2 heads_b0)
+  cgate: {tau: 0.05, lam_min: 0.1}               # exploratory (C2 gate_t0.05)
+baseline_pins: {}                      # e.g. {3: {layer_frac: 0.375, ratio: 1.0}} skips the in-session choice; empty = best grid arm, written to baseline.json
+agreement:                             # session 5 only: fixed spanning set, no selection
+  layer_frac: 0.375
+  ratios: [0.25, 0.5, 1.0, 2.0]
+  lape_rates: [1, 5]
+  component_ratio: 1.0
+release_generator: true                # delete the generator snapshot once generation is over (disk: three 15-16 GB models)
+release_judges: true
+priors:                                # seconds; replaced by measured values (ledger.json) after the first job of each kind
+  gen_hf_per_item_96: 0.40             # c1-proxy-005 / c2-night-002: 0.37 s/item on Qwen2.5-7B fp16, 2 x T4, batch 32
+  manual_factor: 1.25
+  cgate_factor: 2.2                    # c2-night-002: conflict gate doubled generation time
+  judge_logit_per_item: 0.60           # both criteria, 4-bit 7-8B judge, batch 4
+  judge_long_factor: 1.4
+  judge_cot_per_item: 6.0              # both criteria, <= 200 explanation tokens, batch 8 (unmeasured)
+  download: 600
+  load: 240
+  smoke: 1200
+  stats: 900
+  lape_stats: 900

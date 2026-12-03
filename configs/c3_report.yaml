@@ -1,0 +1,53 @@
+# C3 round c3-r2 (stage c3_report): held-out report of the configs SELECTED in c3-r1. Built 2026-12-03, release later.
+# q30-69 (never used before), 81 pairs over T1/T2/T3 (configs/c3_pairs.yaml `report`), 10 questions per pair =
+# 810 items per arm, 384 new tokens, Qwen3-8B judge (closest to the organizers' scorer) + proxy if time allows.
+# The stage REFUSES to start (exit 8, "PIN REQUIRED") while any pin below is null: fill them from the c3-r1
+# baseline.json / components_proxy.csv of each session, by the PROTOCOL selection rule, BEFORE releasing.
+cycle: c3
+pairs_file: configs/c3_pairs.yaml
+q_per_pair: 10
+sessions:
+  1: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama}
+  2: {role: report, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct], pins: aya}
+  3: {role: report, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], pins: qwen}
+  4: {role: report, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: [], pins: mistral}
+  5: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama,
+      only_arms: [none, dm_best, proposed], rerun_of: 1}     # noise rerun on another account/GPU (PAPER_PLAN T5)
+pins:                                  # layer_frac and ratio must be grid points of c3_select.yaml
+  llama:   {layer_frac: null, ratio: null, lape_rate: null, proposed: null}   # proposed: {gate_mult: 1.0|1.5|null, orth: bool, heads: bool, cgate: bool}; {} = no component survived
+  aya:     {layer_frac: null, ratio: null, lape_rate: null, proposed: null}
+  qwen:    {layer_frac: null, ratio: null, lape_rate: null, proposed: null}
+  mistral: {layer_frac: null, ratio: null, lape_rate: null, proposed: null}
+judges:
+  qwen3: {id: Qwen/Qwen3-8B, quant: 4bit, mode: logit, batch: 4}
+  proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}
+primary_judge: qwen3
+secondary_judges: [proxy]              # runs last, only while the deadline allows
+heads: {beta: 0.0, seed: 42, frac: 0.05, layer_min_frac: 0.4, n_calib: 96, calib_langs: [en, fr, ar], default_lang: en, batch: 8}
+cgate: {tau: 0.05, lam_min: 0.1}
+quant: none
+gen_dtype: auto
+fp32_max_params: 5.0e+9
+data_dir: data
+langs: ["ar", "de", "en", "es", "fr", "ja", "zh", "ru", "hi", "ko", "cs", "el", "fa", "vi", "uk", "mt", "no", "sw", "th", "tr"]
+n_sent: 256
+max_len: 64
+collect_batch: 16
+max_new_tokens: 384                    # organizers use 1024; 384 shows late drift at ~4x the sweep cost
+batch_size: 32                         # KV cache at 384 tokens: ~2 GB for Llama-8B at batch 32 (fits next to 16 GB of weights over 2 x T4)
+n_boot: 1000
+judge_chunk: 2
+release_generator: true
+release_judges: true
+priors:
+  gen_hf_per_item_96: 0.40             # scaled x T/96 by the stage (384 tokens -> 1.6 s/item prior)
+  manual_factor: 1.25
+  cgate_factor: 2.2
+  judge_logit_per_item: 0.60
+  judge_long_factor: 1.4
+  judge_cot_per_item: 6.0
+  download: 600
+  load: 240
+  smoke: 1200
+  stats: 900
+  lape_stats: 900
