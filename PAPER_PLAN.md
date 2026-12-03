@@ -103,12 +103,12 @@ tracks; last column: official test LSS (after 31 Jan).
 | R1 | Prompt reference "Respond in X" (forbidden; upper reference, not a submission) | TODO c3-r2 | TODO c3-r2 | DONE c1-proxy-005: 0.935 (LFS 0.988, OR 0.972, LQ 0.857) |
 | R2 | DiffMean, organizers' recipe, tuned (layer, alpha) | TODO c3-r1 select / c3-r2 report | TODO same | DONE but under-tuned: `dm_L10_a12` 0.657 (LFS 0.448, OR 0.935, LQ 0.792); best point is at the grid edge (lowest layer, largest alpha) |
 | R3 | LAPE, tuned rate | TODO c3-r1 / c3-r2 | TODO same | DONE `lape_r5_s1` 0.806 (LFS 0.833, OR 0.909, LQ 0.702); DiffMean - LAPE = -0.148 [-0.174, -0.121] |
-| R4 | Proposed (surviving components on top of R2) | TODO c3-r1 / c3-r2 | TODO same | C1 gate/orth variants never ran (OOM at phase B); C2 components: RUNNING c2-night-002 (s1 done, not ingested; s2 running) |
+| R4 | Proposed (surviving components on top of R2) | TODO c3-r1 / c3-r2 | TODO same | C1 gate/orth variants never ran (OOM at phase B); C2 DONE c2-night-002: parked (vs in-session base L14 a8 = 0.231: steps K4 -0.163/-0.231, all3 -0.17..-0.23, heads b0 +0.016 [-0.012, +0.041], conflict gate tau 0.05 +0.010 [+0.000, +0.024]) |
 | R5 | Official test score of the final submission | TODO after 31 Jan | TODO | n/a |
 
-Counts (required-model cells): DONE 0 / RUNNING 0 / TODO 10 (R0-R4 x 2 models) + R5. Dev-model rows: 4 DONE, 1 RUNNING.
+Counts (required-model cells): DONE 0 / RUNNING 0 / TODO 10 (R0-R4 x 2 models) + R5. Dev-model rows: 5 DONE (R4 = C2 components only; C1 gate/orth still TODO c3-r1).
 
-Note on the Qwen numbers (ingested for this plan, not yet in `runs.csv`): the C1 stage log of c1-proxy-005 shows that
+Note on the Qwen numbers (now in `runs.csv` and the C1 card, 2026-12-03; recomputed from `scores/*.json`, identical): the C1 stage log of c1-proxy-005 shows that
 generation **and both judge passes finished** for all 25 phase-A configs (`judged or/lq for 25 configs`, `best DiffMean:
 dm_L10_a12 harmonic=0.657`); the OOM hit later, when the generator reloaded for phase B. So `STATUS.md`'s "nothing
 reusable" is wrong for phase A: `scores/*.json` in `c1_baseline_proxy_s1_FAILED.zip` hold every item (3 src x 7 tgt x
@@ -123,7 +123,7 @@ ingested into `runs.csv` (builder task) and the C1 card's kill check ("proxy rep
 | Id | Content | RQ | Status |
 |---|---|---|---|
 | A1 | Ablation on both models (T1+T2+T3 pooled, held-out q30-69): R4 full; minus each kept component (gate, orth, decision steps K=4, heads); R2 DiffMean; + random unit direction at matched norm (control: "is it the direction or just noise?"); `vs_rest` vector (no source language needed) vs `pair` | RQ2 | TODO c3-r2 (selection in c3-r1) |
-| A1-dev | Same components on Qwen2.5-7B (selection questions only; exploratory) | RQ2 | RUNNING c2-night-002 (steps, heads in s1: done, not ingested; gate, all3 in s2: running). C1 gate/orth: TODO c3-r1 (phase B never ran) |
+| A1-dev | Same components on Qwen2.5-7B (selection questions only; exploratory) | RQ2 | C2 DONE c2-night-002 (cycles.md C2 table; parked: steps/all3 negative, heads b0 and conflict gate marginal at a weak base, LFS 0.095). C1 gate/orth: TODO c3-r1 (phase B never ran) |
 | F1 | Trade-off curve: LFS, OR, LQ and LSS vs alpha (norm-relative) at the best layer, one panel per model; LAPE rate as points | RQ3 | Qwen DONE (c1-proxy-005, 5 layers x 4 alphas, raw alpha); required models TODO c3-r1 |
 | F2 | Per-token drift: mean p_target (probe) and gate value vs generated-token index, steered vs unsteered (motivates gate / decision window) | RQ2/RQ3 | TODO c3-r1 (`drift_trace.csv`) |
 | T3 | Per-target LSS for T2 targets (low-resource), DiffMean vs R4, both models (H3) | RQ1/RQ2 | TODO c3-r2 |
@@ -146,8 +146,7 @@ by the organizers (format "announced closer to the evaluation period"). Plan:
 
 ## 8. Remaining experiment plan (GPU-h = session wall hours on 2 x T4)
 
-0. **Ingest (no GPU, now):** c1-proxy-005 phase A (above) and c2-night-002 s1 into `runs.csv`/`cycles.md`; s2 when it
-   lands. Decide which C2 families enter c3 by the C2 kill rule (gain > 1 SD over in-session `base`, CI > 0).
+0. **Ingest (no GPU): DONE 2026-12-03** (c1-proxy-005 phase A and c2-night-002 s1+s2 in `runs.csv`/`cycles.md`; C2 parked). Decide which C2 families enter c3 by the C2 kill rule (gain > 1 SD over in-session `base`, CI > 0).
    Caveat: C2 compares against an in-session DiffMean whose grid had the same edge problem; a C2 "gain" from
    `steps_k4_m2` (stronger alpha) may only be "more alpha". Read it against the base mini-sweep before adopting.
 1. **c3-r0 (smoke on the required models, 1 session, ~0.4 GPU-h).** Preflight both gated models with the bot-injected
@@ -158,7 +157,7 @@ by the organizers (format "announced closer to the evaluation period"). Plan:
    q0-29, the §5 pair subsets, 96 tokens. Arms: `none`; `prompt_ref`; `dm_l<L>_r<r>` grid with **norm-relative alpha**
    r in {0.25, 0.5, 1, 2, 4} x mean residual norm at layer L, L in {0.25, 0.375, 0.5, 0.625} x n_layers (wider and lower
    than C1, which hit the edge); `lape_r1`, `lape_r3`, `lape_r5`; at the best DiffMean point: `gate`, `orth`,
-   `gate_orth`, `vs_rest`, `rand_dir`, plus the C2 survivors only (`steps_k4`, `heads_b0p5`; dropped if C2 killed them);
+   `gate_orth`, `vs_rest`, `rand_dir`, plus at most two exploratory C2 rows (`heads_b0`, `cgate_t0.05`; C2 parked them as marginal, `steps_k4` is dropped);
    `judge_only` re-scoring of 4-6 arms with Qwen3-8B logit and CoT for T4. Fills: R2/R3 selection, F1, F2, T4.
    Decision: components whose paired CI vs tuned DiffMean excludes 0 and is positive on at least one model, with the
    same sign on the other, go into R4. **Kill (fallback to comparison paper):** no component passes on either model.

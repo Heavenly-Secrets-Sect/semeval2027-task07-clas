@@ -1,5 +1,5 @@
 # STATUS: semeval2027-task07-clas
-Last updated: 2026-12-02 (tooling session). Update this file at the end of every working session. Research details: RESEARCH.md.
+Last updated: 2026-12-03 (analyst: c1-proxy-005 + c2-night-002 ingested). Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
 - SemEval-2027 Task 7: CLaS (conditional): https://clas-semeval2027.github.io/clas.semeval2027/task/
@@ -13,11 +13,14 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 - Phase: Dựng công cụ cho C1 (tooling built and tested locally; no Kaggle session launched).
 - Built (2026-12-02): `src/clas_steer/` (DiffMean + LAPE + probe-gated alpha + content-orthogonal projection + source ablation as hooks), local proxy scorer (organizers' LID and rubrics, local judge, bootstrap, pairwise ranking), stages `c1_smoke` and `c1_baseline_proxy`, 18 unit tests (tiny random models). The end-to-end loop is NOT verified: it must be run via the Kaggle stage `c1_smoke` (orchestrator launches it).
 - Found in the organizers' code: baseline repo has no steering code; scoring = fastText lid218 (P>=0.9) + Qwen3-8B judge, LSS = harmonic of the means; DiffMean = unit(mu_tgt - mu_src), one layer, all positions (from d-gurgurov/CLaS-Bench). Details in README and RESEARCH.md.
-- Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages. Ours: none yet.
+- Numbers: CLaS-Bench (not ours): residual DiffMean 84.5, LAPE 80.1 on Llama-3.1-8B over 32 languages.
+- Ours (dev model Qwen2.5-7B, proxy judge Qwen2.5-7B 4-bit logit, 96 tokens, selection questions; runs.csv): c1-proxy-005: none 0.000, prompt reference 0.935, best DiffMean `dm_L10_a12` 0.657 (grid edge), LAPE r5 0.806; DiffMean - LAPE = -0.148 [-0.174, -0.121]. c2-night-002: in-session base L14 a8 0.231; decision steps / all3 clearly worse; heads b0 +0.016 and conflict gate tau 0.05 +0.010 pass the 1-SD rule only marginally -> C2 parked (cycles.md).
 
 ## Next step
-- C2 prepared 2026-12-03 (NOT launched): stage `c2_night` (Fox-style heads / decision steps / conflict gate; card in cycles.md, code in src/clas_steer/decision.py and c2_stage.py, config configs/c2_night.yaml, kaggle-run.yml set to 2 sessions). Unit-tested on a tiny random model only; the Kaggle smoke gate at the start of each session is the first real check. Before releasing: pin `baseline:` to the C1 best if known, push, release.
-- Get an HF token (Kaggle secret HF_TOKEN) or the weights as Kaggle Models inputs; then, with approval, run C1 (`STAGE=c1_baseline_proxy`) first on Qwen2.5-7B, then on Llama and tiny-aya. Send docs/ORGANIZER_QUESTIONS.md (needs approval). Freeze PROTOCOL.md before the first C1 session.
+- 2026-12-03: C1 phase A and C2 ingested (cycles.md, runs.csv). C2 verdict: park (decision steps and all3 killed; heads b0 and conflict gate tau 0.05 marginal, exploratory only). C1 H1-H3 (probe gate, orth) still untested.
+- Next: c3-r0 smoke on the required gated models, then c3-r1 selection (PAPER_PLAN §8) with a wider, lower, norm-relative DiffMean grid (C1 best was at the edge), LAPE as the bar to beat (0.806 > 0.657 on Qwen), gate/orth at the tuned point, and at most `heads_b0` + `cgate_t0.05` as exploratory rows (no `steps_k4`). Needs: HF token access to Llama-3.1/tiny-aya, PROTOCOL change-log entry before c3-r1.
+- Older (C2 prep, done): stage `c2_night` code in src/clas_steer/decision.py and c2_stage.py, config configs/c2_night.yaml.
+- Send docs/ORGANIZER_QUESTIONS.md (needs approval); register before 31 Dec.
 
 ## Open questions and unverified items
 - Everything about the submission runner (format, runtime limit, how vectors are bundled): question 6 in docs/ORGANIZER_QUESTIONS.md.
@@ -36,4 +39,4 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 - The baseline mini-sweep now stops at the deadline. Pin `baseline:` in `configs/c2_night.yaml` once c1-proxy-005 is read.
 
 ## C1/C2 judge OOM (2026-12-03)
-c1-proxy-005 and c2-night-001 (both sessions) died with CUDA OOM when the 4-bit judge loaded after generation. Cause: `model, tok = models.gen()` in the stage's main frame (stats collection) stayed alive, so `Models.free()` could not release the generator and accelerate offloaded judge layers to CPU. Fix: `del model, tok` after use (stages.py, c2_stage.py). Generation of base + 6 sweep arms had completed (about 53 min) in the failed zips; nothing from them is reusable in a fresh session. Needs a new commit + release to rerun.
+c1-proxy-005 and c2-night-001 (both sessions) died with CUDA OOM when the 4-bit judge loaded after generation. Cause: `model, tok = models.gen()` in the stage's main frame (stats collection) stayed alive, so `Models.free()` could not release the generator and accelerate offloaded judge layers to CPU. Fix: `del model, tok` after use (stages.py, c2_stage.py). Generation of base + 6 sweep arms had completed (about 53 min) in the c2-night-001 zips; nothing from those is reusable in a fresh session. Fixed in 1693f9f; c2-night-002 ran clean. **Correction (2026-12-03): c1-proxy-005 IS partly reusable**: all 25 phase-A configs were generated and judged before the OOM (it hit at the phase-B generator reload); `scores/*.json` in `c1_baseline_proxy_s1_FAILED.zip` are complete and are now in runs.csv and the C1 card. Only the phase-B gate/orth variants are missing.
