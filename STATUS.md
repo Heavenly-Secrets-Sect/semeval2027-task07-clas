@@ -34,3 +34,6 @@ Last updated: 2026-12-02 (tooling session). Update this file at the end of every
 ## C2 night notes (checker, 2026-12-03)
 - The manual decode loop now applies the model's `repetition_penalty` (Qwen2.5-Instruct ships 1.05) like `model.generate`; tested against HF on a tiny model. Still, C2 baselines come from a different decode path than C1: compare arms inside the same C2 session, not against C1 numbers, unless the smoke gate shows identical text.
 - The baseline mini-sweep now stops at the deadline. Pin `baseline:` in `configs/c2_night.yaml` once c1-proxy-005 is read.
+
+## C1/C2 judge OOM (2026-12-03)
+c1-proxy-005 and c2-night-001 (both sessions) died with CUDA OOM when the 4-bit judge loaded after generation. Cause: `model, tok = models.gen()` in the stage's main frame (stats collection) stayed alive, so `Models.free()` could not release the generator and accelerate offloaded judge layers to CPU. Fix: `del model, tok` after use (stages.py, c2_stage.py). Generation of base + 6 sweep arms had completed (about 53 min) in the failed zips; nothing from them is reusable in a fresh session. Needs a new commit + release to rerun.

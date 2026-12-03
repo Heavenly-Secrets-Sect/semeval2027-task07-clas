@@ -325,10 +325,12 @@ def run(stage: str, config_path: str, out: Path, work: Path, require_gpu: bool =
                               max_len=cfg.get("max_len", 64), batch_size=cfg.get("collect_batch", 16), log=log,
                               meta={"model": cfg["model"], "dtype": str(next(model.parameters()).dtype)})
         stats.save(sp)
+        del model, tok   # see c2_stage.py: a live local keeps the generator on the GPU while the judge loads
     if cfg.get("lape", {}).get("rates") and not lp.exists():
         model, tok = models.gen()
         torch.save(collect_lape(model, tok, fl, n_sent=cfg["n_sent"], max_len=cfg.get("max_len", 64),
                                 batch_size=cfg.get("collect_batch", 16), log=log), lp)
+        del model, tok
 
     # compact vectors file for the zip: language means, probes, content basis (top 32 PCs)
     vec = {"codes": stats.codes, "lang_mean": stats.lang_mean, "probes": stats.probes, "meta": stats.meta,

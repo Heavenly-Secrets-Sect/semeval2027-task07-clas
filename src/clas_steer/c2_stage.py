@@ -359,6 +359,7 @@ def run(stage: str, config_path: str, out: Path, work: Path, session: int, requi
                               batch_size=cfg.get("collect_batch", 16), log=log,
                               meta={"model": cfg["model"], "dtype": str(next(model.parameters()).dtype)})
         stats.save(sp)
+        del model, tok   # a live local keeps the generator on the GPU, so Models.free() cannot release it before the judge loads (OOM in C1 and C2, 2026-12-03)
 
     layer, alpha = resolve_baseline(cfg, models, stats, flores, qs, lid, gens, scores, work, gen_deadline)
     log(f"baseline: layer {layer} alpha {alpha}")
