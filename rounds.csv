@@ -9,3 +9,8 @@ c2-night-001,cb8e40c,c2,1,1,1,c2_night,BI12,failed,1,0.89,2026-12-02T17:50Z,2026
 c2-night-001,cb8e40c,c2,1,2,1,c2_night,ZERNEAS,failed,1,0.82,2026-12-02T17:50Z,2026-12-02T19:15Z,"OOM,TRACEBACK",c2_night_s2_FAILED.zip,launched via workflow_dispatch (bot saw no release)
 c2-night-002,1693f9f,c2,2,1,3,c2_night,BI9,done,0,2.17,2026-12-03T03:03Z,2026-12-03T05:15Z,,c2_night_s1.zip,
 c2-night-002,1693f9f,c2,2,2,1,c2_night,BI1,done,0,2.76,2026-12-03T03:03Z,2026-12-03T05:50Z,,c2_night_s2.zip,
+c3-r1,4217dd7,c3,1,1,1,,BI13,running,,0.13,2026-12-03T15:42Z,,,,
+c3-r1,4217dd7,c3,1,2,1,,BIN2,running,,0.13,2026-12-03T15:42Z,,,,
+c3-r1,4217dd7,c3,1,3,1,,BI10,running,,0.13,2026-12-03T15:42Z,,,,
+c3-r1,4217dd7,c3,1,4,1,,BIN5,running,,0.13,2026-12-03T15:42Z,,,,
+c3-r1,4217dd7,c3,1,5,2,,BI1,running,,0.13,2026-12-03T15:42Z,,,,
