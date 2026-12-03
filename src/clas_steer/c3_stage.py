@@ -30,7 +30,7 @@ import torch
 import yaml
 
 from . import langs as L
-from .access import GatedAccessDenied, resolve_model, scrub_token, write_access
+from .access import GatedAccessDenied, banner, candidates, resolve_model, scrub_token, write_access
 from .harness import Ledger, SessionTerminated, hard_stop_from_env, install_term_handler, write_partial
 from .metrics import bootstrap_items, ci, harmonic, kendall_tau, question_counts, weighted_kappa
 
@@ -47,6 +47,10 @@ def _f(x) -> str:
 
 class SmokeError(RuntimeError):
     pass
+
+
+class GenLoadError(SmokeError):
+    """The generator could not be loaded at all (unknown architecture, broken files...): try the next fallback."""
 
 
 class PinMissing(RuntimeError):
@@ -514,7 +518,11 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         raise SmokeError("CLaS-Bench validation: fewer than 70 questions for some language")
     plan = item_plan(load_pairs(cfg.get("pairs_file"))["selection"], (0, 1))[:8]
     items = make_items(plan, qs)
-    model, tok = models.gen()
+    try:
+        model, tok = models.gen()
+    except Exception as e:  # noqa: BLE001
+        models.free()
+        raise GenLoadError(f"generator {cfg.get('model_used')} failed to load: {type(e).__name__}: {str(e)[:300]}")
     h = fp16_health(model, tok, [it["prompt"] for it in items[:4]])
     log(f"SMOKE: dtype health {h}")
     if not h["ok"]:
@@ -628,7 +636,13 @@ def load_arm_scores(sdir: Path, name: str):
     return json.loads(p.read_text(encoding="utf-8"))["items"]
 
 
-def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None) -> tuple:
+def _meta_cols(meta) -> dict:
+    """model_used / fallback first in every results row, so a fallback run can never pass for the required model."""
+    m = meta or {}
+    return {"model_used": m.get("model_used", ""), "fallback": bool(m.get("fallback", False))}
+
+
+def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None, meta=None) -> tuple:
     rows, boots, items_by = [], {}, {}
     for a in arms:
         it = load_arm_scores(sdir, a.name)
@@ -642,7 +656,7 @@ def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None) -> t
         lo, hi = ci(b)
         g = gens / f"{a.name}.json"
         secs = json.loads(g.read_text(encoding="utf-8")).get("seconds", "") if g.exists() else ""
-        row = {"arm": a.name, "kind": a.kind, "role": a.role, "phase": a.phase, "family": a.family,
+        row = {**_meta_cols(meta), "arm": a.name, "kind": a.kind, "role": a.role, "phase": a.phase, "family": a.family,
                "layer": a.layer if a.layer is not None else "", "ratio": a.ratio if a.ratio is not None else "",
                "alpha": round(a.alpha, 4) if a.alpha is not None else "", "mode": a.mode if a.kind == "dm" else "",
                "orth_k": a.orth_k, "gate": a.gate, "heads_beta": "" if a.heads_beta is None else a.heads_beta,
@@ -672,17 +686,17 @@ def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None) -> t
     return rows, boots, items_by
 
 
-def per_target(items_by: dict) -> list:
+def per_target(items_by: dict, meta=None) -> list:
     out = []
     for n, it in items_by.items():
         for t in sorted({x["tgt"] for x in it}):
             sub = [x for x in it if x["tgt"] == t]
             m = [float(np.mean([x[k] for x in sub])) for k in ("lfs", "or", "lq")]
-            out.append({"arm": n, "tgt": t, "lfs": m[0], "or": m[1], "lq": m[2], "lss": harmonic(*m), "n": len(sub)})
+            out.append({**_meta_cols(meta), "arm": n, "tgt": t, "lfs": m[0], "or": m[1], "lq": m[2], "lss": harmonic(*m), "n": len(sub)})
     return out
 
 
-def family_table(rows: list, boots: dict, base_name: str) -> list:
+def family_table(rows: list, boots: dict, base_name: str, meta=None) -> list:
     """Phase-B families (seeds averaged) vs the pinned base: gain, seed SD, paired bootstrap CI, pass flag."""
     by = {r["arm"]: r for r in rows}
     fams = {}
@@ -694,7 +708,7 @@ def family_table(rows: list, boots: dict, base_name: str) -> list:
         pts = [m["lss"] for m in mem]
         d = np.mean(np.stack([boots[m["arm"]] for m in mem]), 0) - boots[base_name]
         lo, hi = ci(d)
-        out.append({"family": fam, "role": mem[0]["role"], "n_seeds": len(mem), "lss": float(np.mean(pts)),
+        out.append({**_meta_cols(meta), "family": fam, "role": mem[0]["role"], "n_seeds": len(mem), "lss": float(np.mean(pts)),
                     "lfs": float(np.mean([m["lfs"] for m in mem])), "or": float(np.mean([m["or"] for m in mem])),
                     "lq": float(np.mean([m["lq"] for m in mem])),
                     "gain": float(np.mean(pts) - by[base_name]["lss"]),
@@ -832,15 +846,23 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
     store = Path(os.environ.get("CLAS_MODEL_DIR") or work / "_models")
     # ---- access (gated generator) -------------------------------------------------------------
     token = get_token()
-    ran, acc = ledger.run("download", f"gen:{sess['model']}",
-                          lambda: resolve_model(sess["model"], sess.get("fallbacks", []), token, store, log=log))
-    if not ran:
-        raise SessionTerminated("no time left for the generator download")
-    scrub_token()
-    token = None   # gated download done: nothing later needs the token
-    accs = {"generator": acc}
-    cfg["model"], cfg["model_used"] = acc.path, acc.used
-    save_summary(model_used=acc.used, fallback=acc.fallback, access=acc.to_dict())
+    chain = candidates(sess)            # mirror fallbacks only with ALLOW_LLAMA_MIRROR=1 (owner policy)
+    failed_gen: set = set()
+    accs = {}
+
+    def get_generator():
+        ran, acc = ledger.run("download", f"gen:{sess['model']}",
+                              lambda: resolve_model(sess["model"], chain, token, store, log=log, skip=failed_gen))
+        if not ran:
+            raise SessionTerminated("no time left for the generator download")
+        scrub_token()                   # env scrubbed now; the local value lives only until the smoke gate passes
+        accs["generator"] = acc
+        cfg["model"], cfg["model_used"], cfg["_fallback"] = acc.path, acc.used, acc.fallback
+        cfg["gen_dtype"] = sess.get("gen_dtype", cfg.get("gen_dtype_default", "auto"))
+        save_summary(model_used=acc.used, fallback=acc.fallback, access=acc.to_dict())
+        return acc
+    cfg["gen_dtype_default"] = cfg.get("gen_dtype", "auto")
+    get_generator()
     jpaths = {}
 
     def jpath(k):
@@ -886,13 +908,25 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         smoke = json.loads(sp.read_text())
         cfg["gen_dtype"] = smoke.get("gen_dtype", "auto")
     else:
-        ok, smoke = ledger.run("smoke", "access+hooks+judge",
-                               lambda: smoke_gate(cfg, models, qs, flores, judges, {primary: jpath(primary)}, primary,
-                                                  get_lid, work))
+        while True:
+            try:
+                ok, smoke = ledger.run("smoke", "access+hooks+judge",
+                                       lambda: smoke_gate(cfg, models, qs, flores, judges, {primary: jpath(primary)},
+                                                          primary, get_lid, work))
+                break
+            except GenLoadError as e:   # e.g. an architecture the pinned transformers cannot load: next fallback
+                banner([f"GENERATOR LOAD FAILED: {cfg['model_used']}", str(e)[:200], "trying the next fallback"], log)
+                models.free()
+                failed_gen.add(cfg["model_used"])
+                shutil.rmtree(cfg["model"], ignore_errors=True) if str(store) in cfg["model"] else None
+                get_generator()          # raises GatedAccessDenied (exit 7) when nothing is left
         if not ok:
             raise SessionTerminated("no time for the smoke gate")
+        smoke["model_used"] = cfg["model_used"]
         sp.write_text(json.dumps(smoke, default=str))
         shutil.copy(sp, out / "smoke_ok.json")
+    token = None                        # smoke passed: no further gated download in this session
+    meta = {"model_used": cfg["model_used"], "fallback": bool(cfg.get("_fallback"))}
     save_summary(smoke=smoke, status="smoke_ok")
     checkpoint()
     if os.environ.get("C3_SMOKE_ONLY") == "1":
@@ -987,16 +1021,16 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
             sdir = scores / jk
             if not sdir.exists():
                 continue
-            rows, boots, items_by = arm_rows(arms, sdir, gens, counts, qpos_of, base)
+            rows, boots, items_by = arm_rows(arms, sdir, gens, counts, qpos_of, base, meta)
             if not rows:
                 continue
             write_csv(out / f"results_{jk}.csv", rows)
-            write_csv(out / f"per_target_{jk}.csv", per_target(items_by))
+            write_csv(out / f"per_target_{jk}.csv", per_target(items_by, meta))
             if role == "select" and base in boots:
-                write_csv(out / f"components_{jk}.csv", family_table(rows, boots, base))
+                write_csv(out / f"components_{jk}.csv", family_table(rows, boots, base, meta))
             res[jk] = {"n_scored": len(rows), "top3": sorted(((r["lss"], r["arm"]) for r in rows), reverse=True)[:3]}
             if jk == primary:
-                write_csv(out / "f1_curve.csv", [{k: r[k] for k in ("arm", "layer", "ratio", "alpha", "lfs", "or", "lq", "lss")}
+                write_csv(out / "f1_curve.csv", [{k: r[k] for k in ("model_used", "fallback", "arm", "layer", "ratio", "alpha", "lfs", "or", "lq", "lss")}
                                                  for r in rows if r["role"] in ("grid", "anchor")])
         write_csv(out / "judge_agreement.csv", judge_agreement(arms, scores, [j for j in jorder if (scores / j).exists()]))
         tr = []
@@ -1026,7 +1060,7 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
 
     if role == "select":
         bp = work / "baseline.json"
-        rowsA, _, _ = arm_rows(armsA, scores / primary, gens, counts, qpos_of)
+        rowsA, _, _ = arm_rows(armsA, scores / primary, gens, counts, qpos_of, meta=meta)
         grid = [a for a in armsA if a.role == "grid"]
         pinned = (cfg.get("baseline_pins") or {}).get(session) or (cfg.get("baseline_pins") or {}).get(str(session))
         scored_grid = [r for r in rowsA if r["arm"] in {a.name for a in grid}]
@@ -1043,7 +1077,11 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
             b = {"arm": best["arm"], "source": f"best grid DiffMean on q0-29 under judge {primary} (LSS, then LFS, then OR)",
                  "lss": best["lss"], "lfs": best["lfs"], "or": best["or"], "lq": best["lq"]}
     if role == "select" and b is not None:
-        base_arm = next(a for a in armsA if a.name == b["arm"])
+        base_arm = next((a for a in armsA if a.name == b["arm"]), None)
+        if base_arm is None:
+            raise ValueError(f"pinned baseline {b['arm']} ({b.get('source')}) is not a point of the grid "
+                             f"{sorted(a.name for a in grid)}: baseline_pins layer_frac/ratio must be grid values "
+                             f"of configs/c3_select.yaml")
         b.update({"layer": base_arm.layer, "ratio": base_arm.ratio, "alpha": base_arm.alpha,
                   "median_norm": norms[base_arm.layer], "edge": edge_flags(base_arm, grid)})
         lape_rows = [r for r in rowsA if r["kind"] == "lape"]

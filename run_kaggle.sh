@@ -12,7 +12,8 @@ export SESSION_T0
 # STAGE=c3_select          C3 r1: s1 Llama-3.1-8B, s2 tiny-aya-global, s3 Qwen2.5-7B, s4 Mistral-7B selection; s5 judge agreement
 # STAGE=c3_report          C3 r2: held-out report of the pinned configs (refuses to start while a pin is null)
 # Env: BUDGET_HOURS (default 9 = kaggle-run.yml budget_hours; the bot's hard limit is budget + 0.5 h),
-#      C3_SMOKE_ONLY=1 (c3-r0: access/hook/judge gate only), CLAS_MODEL / CLAS_JUDGE (c1/c2 overrides),
+#      C3_SMOKE_ONLY=1 (c3-r0: access/hook/judge gate only), ALLOW_LLAMA_MIRROR=1 (owner policy: OFF by default;
+#      enables the ungated unsloth Llama mirror as s1 fallback), CLAS_MODEL / CLAS_JUDGE (c1/c2 overrides),
 #      HF_TOKEN (injected by the bot: manifest secrets) for the gated models; never printed.
 #
 # Harness (hub brief 2026-12-03, after Task 12 c2-r2 lost 16 GPU-h to a hard kill):
@@ -51,7 +52,8 @@ on_exit() {
   local rc=$?
   if [ "$FINAL_DONE" != "1" ]; then
     if [ "$rc" -eq 0 ]; then zip_results "${STAGE}_s${SESSION}.zip"; else zip_results "${STAGE}_s${SESSION}_FAILED.zip"; fi
-    rm -f "$OUT/${STAGE}_s${SESSION}_partial.zip"
+    local final="$OUT/${STAGE}_s${SESSION}.zip"; [ "$rc" -eq 0 ] || final="$OUT/${STAGE}_s${SESSION}_FAILED.zip"
+    if [ -f "$final" ]; then rm -f "$OUT/${STAGE}_s${SESSION}_partial.zip"; else echo "final zip missing: keeping the partial zip" >&2; fi
   fi
   echo "HEARTBEAT session end rc=$rc elapsed=$(( ($(date +%s) - SESSION_T0) / 60 )) min"
   ls -l "$OUT" 2>/dev/null || true

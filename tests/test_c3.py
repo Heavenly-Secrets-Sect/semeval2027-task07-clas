@@ -125,6 +125,8 @@ def test_session_manifest():
     assert SEL["sessions"][1]["model"] == "meta-llama/Llama-3.1-8B-Instruct"
     assert SEL["sessions"][2]["model"] == "CohereLabs/tiny-aya-global"
     assert SEL["sessions"][5]["role"] == "agreement"
+    assert SEL["sessions"][1]["fallbacks"] == []                           # owner policy: no mirror by default
+    assert len(C.build_agreement(SEL, 28)) == 11
     km = yaml.safe_load((ROOT / "kaggle-run.yml").read_text())
     assert km["sessions"] == 5 and km["budget_hours"] == 9 and km["secrets"] == ["HF_TOKEN"]
     assert "STAGE=c3_select" in km["run"] and "{session}" in km["run"]
@@ -143,17 +145,19 @@ def test_access_fallback_and_banner(tmp_path):
         dest.mkdir(parents=True)
         (dest / "config.json").write_text("{}")
         (dest / "model-00001.safetensors").write_text("w")
+    ok = lambda d: None  # noqa: E731
     acc = A.resolve_model("meta-llama/Llama-3.1-8B-Instruct", ["unsloth/Llama-3.1-8B-Instruct"], "tok", tmp_path,
-                          log=logs.append, downloader=dl)
+                          log=logs.append, downloader=dl, validator=ok)
     assert acc.fallback and acc.used == "unsloth/Llama-3.1-8B-Instruct" and Path(acc.path).is_dir()
     text = "\n".join(logs)
     assert "GATED ACCESS DENIED: meta-llama/Llama-3.1-8B-Instruct" in text and "FALLBACK IN USE" in text
     assert "tok" not in text.replace("token", "")                           # the token value is never logged
     with pytest.raises(A.GatedAccessDenied):
-        A.resolve_model("meta-llama/Llama-3.1-8B-Instruct", [], None, tmp_path / "x", log=logs.append, downloader=dl)
+        A.resolve_model("meta-llama/Llama-3.1-8B-Instruct", [], None, tmp_path / "x", log=logs.append, downloader=dl,
+                        validator=ok)
     # cached snapshot: no second download
     n = len(calls)
-    A.resolve_model("unsloth/Llama-3.1-8B-Instruct", [], None, tmp_path, log=logs.append, downloader=dl)
+    A.resolve_model("unsloth/Llama-3.1-8B-Instruct", [], None, tmp_path, log=logs.append, downloader=dl, validator=ok)
     assert len(calls) == n
 
 
@@ -161,7 +165,8 @@ def test_access_non_access_errors_propagate(tmp_path):
     def dl(mid, dest, token):
         raise ConnectionError("network unreachable")
     with pytest.raises(ConnectionError):
-        A.resolve_model("org/model", ["other/model"], None, tmp_path, log=lambda *a: None, downloader=dl)
+        A.resolve_model("org/model", ["other/model"], None, tmp_path, log=lambda *a: None, downloader=dl,
+                        validator=lambda d: None)
 
 
 def test_scrub_token(monkeypatch):
@@ -273,4 +278,51 @@ def test_report_tables_on_synthetic_scores(tmp_path):
     assert ag and ag[0]["n_arms"] == len(arms) and ag[0]["or_exact_agree"] == 1.0
     assert len(C.per_target(items_by)) == len(arms) * len({t for _, _, t in pf["selection"]})
     C.write_csv(tmp_path / "x.csv", rows)
-    assert (tmp_path / "x.csv").read_text().startswith("arm,")
+    assert (tmp_path / "x.csv").read_text().startswith("model_used,fallback,arm,")
+
+
+def test_unsupported_model_moves_to_next_fallback(tmp_path):
+    logs = []
+
+    def dl(mid, dest, token):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "config.json").write_text("{}")
+        (dest / "model-00001.safetensors").write_text("w")
+
+    def val(dest):
+        if "tiny-aya" in str(dest):
+            raise ValueError("model type cohere2 not recognised")
+    acc = A.resolve_model("CohereLabs/tiny-aya-global", ["Qwen/Qwen2.5-3B-Instruct"], None, tmp_path, log=logs.append,
+                          downloader=dl, validator=val)
+    assert acc.fallback and acc.used == "Qwen/Qwen2.5-3B-Instruct" and acc.reason.startswith("unsupported")
+    assert any("MODEL UNSUPPORTED: CohereLabs/tiny-aya-global" in m for m in logs)
+    # a model that failed its real load in the smoke gate is skipped on the retry
+    with pytest.raises(A.GatedAccessDenied):
+        A.resolve_model("CohereLabs/tiny-aya-global", ["Qwen/Qwen2.5-3B-Instruct"], None, tmp_path, log=logs.append,
+                        downloader=dl, validator=val, skip={"Qwen/Qwen2.5-3B-Instruct"})
+
+
+def test_mirror_policy_off_by_default():
+    s1 = SEL["sessions"][1]
+    assert A.candidates(s1, env={}) == []
+    assert A.candidates(s1, env={"ALLOW_LLAMA_MIRROR": "1"}) == ["unsloth/Llama-3.1-8B-Instruct"]
+    assert A.candidates(SEL["sessions"][2], env={}) == ["Qwen/Qwen2.5-3B-Instruct"]
+    for k in (1, 5):
+        assert A.candidates(REP["sessions"][k], env={}) == []
+    km = (ROOT / "kaggle-run.yml").read_text()
+    assert "ALLOW_LLAMA_MIRROR=1" not in km.split("run:")[1]
+
+
+def test_rows_carry_model_used_and_fallback(tmp_path):
+    import json
+    plan = C.item_plan(C.load_pairs()["selection"], (0, 30))
+    counts = question_counts(30, 50, seed=0)
+    d = tmp_path / "s"
+    d.mkdir()
+    a = C.C3Arm("none", "none")
+    items = [{"track": tr, "src": s_, "tgt": t, "qidx": q, "lfs": 0.0, "or": 1.0, "lq": 1.0} for tr, s_, t, q in plan]
+    (d / "none.json").write_text(json.dumps({"items": items}))
+    meta = {"model_used": "Qwen/Qwen2.5-3B-Instruct", "fallback": True}
+    rows, _, by = C.arm_rows([a], d, tmp_path, counts, {q: q for q in range(30)}, meta=meta)
+    assert rows[0]["model_used"] == "Qwen/Qwen2.5-3B-Instruct" and rows[0]["fallback"] is True
+    assert all(r["fallback"] is True for r in C.per_target(by, meta))

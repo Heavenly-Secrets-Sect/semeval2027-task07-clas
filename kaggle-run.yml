@@ -1,6 +1,7 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
 # Round c3-r1 (stage c3_select). Every session starts with the c3-r0 smoke gate (access, hooks, 8 items, judge).
-#   s1 Llama-3.1-8B-Instruct (gated, manual) -> fallback unsloth mirror | s2 tiny-aya-global (gated, auto) -> fallback Qwen2.5-3B
+#   s1 Llama-3.1-8B-Instruct (gated, manual): denied -> 'GATED ACCESS DENIED', exit 7 in minutes (ALLOW_LLAMA_MIRROR is NOT set:
+#      owner policy keeps the unsloth mirror off) | s2 tiny-aya-global (gated, auto) -> fallback Qwen2.5-3B (labelled, not required model)
 #   s3 Qwen2.5-7B (dev, transfer) | s4 Mistral-7B-Instruct-v0.3 (ungated family, transfer) | s5 judge agreement (3 judges)
 # c3-r2 (later): run: "STAGE=c3_report bash run_kaggle.sh {session}" after the pins in configs/c3_report.yaml are filled.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook

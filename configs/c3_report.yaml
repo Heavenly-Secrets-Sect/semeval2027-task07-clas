@@ -6,12 +6,12 @@
 cycle: c3
 pairs_file: configs/c3_pairs.yaml
 q_per_pair: 10
-sessions:
-  1: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama}
+sessions:                              # Llama mirror only with env ALLOW_LLAMA_MIRROR=1 (owner policy); else exit 7 on denial
+  1: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama}
   2: {role: report, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct], pins: aya}
   3: {role: report, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], pins: qwen}
   4: {role: report, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: [], pins: mistral}
-  5: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama,
+  5: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama,
       only_arms: [none, dm_best, proposed], rerun_of: 1}     # noise rerun on another account/GPU (PAPER_PLAN T5)
 pins:                                  # layer_frac and ratio must be grid points of c3_select.yaml
   llama:   {layer_frac: null, ratio: null, lape_rate: null, proposed: null}   # proposed: {gate_mult: 1.0|1.5|null, orth: bool, heads: bool, cgate: bool}; {} = no component survived

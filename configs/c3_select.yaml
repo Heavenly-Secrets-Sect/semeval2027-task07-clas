@@ -5,8 +5,10 @@
 cycle: c3
 pairs_file: configs/c3_pairs.yaml      # fixed BEFORE any C3 run: 12 selection pairs (4 per track) x q0-29 = 360 items
 sessions:
-  1: {role: select, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [unsloth/Llama-3.1-8B-Instruct]}   # mirror = same weights, Llama 3.1 licence (owner decision D1)
-  2: {role: select, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct]}            # fallback is NOT the required model: size sibling only
+  # s1: no official Llama access -> 'GATED ACCESS DENIED' and exit 7 within minutes (least GPU wasted; Qwen2.5-7B is s3 and
+  # Mistral is s4 already). The unsloth mirror is used ONLY with env ALLOW_LLAMA_MIRROR=1 (owner policy; off in kaggle-run.yml).
+  1: {role: select, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct]}
+  2: {role: select, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct]}            # fallback (gated OR unsupported/unloadable) is NOT the required model: size sibling, labelled fallback=true
   3: {role: select, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], anchor: {layer: 10, alpha: 12}}       # dev model; anchor = C1 best dm_L10_a12 (raw alpha) on the new items
   4: {role: select, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: []}                             # second ungated family (transfer row)
   5: {role: agreement, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], limit_q: 10, judges: [proxy, qwen3, qwen3_cot]}   # RQ3 judge agreement, 120 items/arm
