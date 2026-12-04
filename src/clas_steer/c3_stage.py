@@ -581,7 +581,7 @@ def rated(it: list) -> list:
 
 @torch.no_grad()
 def fp16_health(model, tok, prompts) -> dict:
-    from .model import chat_text, model_device
+    from .model import chat_text, encode, model_device
     tok.padding_side = "left"
     st = {"max": 0.0, "finite": True}
 
@@ -594,7 +594,7 @@ def fp16_health(model, tok, prompts) -> dict:
     from .model import get_layers as _gl
     hs = [l.register_forward_hook(hook) for l in _gl(model)]
     try:
-        enc = tok([chat_text(tok, p) for p in prompts], return_tensors="pt", padding=True,
+        enc = encode(tok, [chat_text(tok, p) for p in prompts], return_tensors="pt", padding=True,
                   add_special_tokens=False).to(model_device(model))
         lg = model(**enc).logits[:, -1].float()
     finally:
@@ -979,6 +979,9 @@ def run(stage: str, config_path: str, out: Path, work: Path, session: int, requi
     if sess is None:
         log(f"no session {session} in {config_path}"); return 3
     role = sess["role"]
+    for k in ("grid", "lape", "components", "agreement"):     # session-level design blocks (c3_grid s8 = full selection)
+        if k in sess:
+            cfg[k] = sess[k]
     out, work = Path(out), Path(work)
     gens, scores = work / "gens", work / "scores"
     for p in (out, gens, scores):

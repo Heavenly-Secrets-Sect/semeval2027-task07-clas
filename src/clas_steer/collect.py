@@ -12,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-from .model import get_layers, model_device
+from .model import encode, get_layers, model_device
 from .probe import fit_probe
 
 
@@ -118,7 +118,7 @@ def collect_stats(model, tok, sentences: dict, probe_layers=(), n_sent: int = 25
             sents = sentences[c][:n_sent]
             for s in range(0, len(sents), batch_size):
                 chunk = sents[s:s + batch_size]
-                enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=max_len)
+                enc = encode(tok, chunk, return_tensors="pt", padding=True, truncation=True, max_length=max_len)
                 am = enc["attention_mask"].clone().float()
                 first = am.argmax(1)  # first real token (right padding => 0, kept general)
                 m = am.clone()

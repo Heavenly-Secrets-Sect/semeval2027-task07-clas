@@ -31,6 +31,25 @@ sessions:
   # shipped (they contain task data); greedy decoding regenerates them (same code path, same items) and the ingest
   # compares the texts with the c3-r1 s5 zip.
   7: {role: agreement, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], limit_q: 10, judges: [proxy, qwen3, qwen3_cot]}
+  # s8: the REAL tiny-aya-global selection (c3-r1-s2 on the old code died in its smoke gate: Cohere2 tokenizer returns
+  # token_type_ids; fixed in model.encode). Full c3-r1 selection design for one model on the current code: DiffMean grid
+  # incl. low layers (fracs 0.0625-0.5) x ratios 0.125-1, LAPE r1/3/5/8, then at the in-session pinned base: gate x1 / x1.5,
+  # orth_k8, gate+orth x1, vs_rest, random direction x3. No fallback: denied access -> exit 7 (a Qwen2.5-3B result
+  # would never count as tiny-aya). Released alone (sessions list [8]); ~7.8 h of the 10.25 h window.
+  8:
+    role: select
+    model: CohereLabs/tiny-aya-global
+    fallbacks: []
+    grid:
+      layer_fracs: [0.0625, 0.125, 0.1875, 0.28125, 0.375, 0.5]
+      ratios: [0.125, 0.25, 0.375, 0.5, 0.75, 1.0]
+      ratio_priority: [0.5, 0.25, 0.375, 0.75, 0.125, 1.0]
+    lape: {rates: [1, 3, 5, 8], first: 5, strength: 1.0}
+    components:
+      gate: {mults: [1.0, 1.5], floor: 0.1}
+      orth_k: 8
+      vs_rest: true
+      rand_dir: {seeds: [42, 123, 2024]}
 judges:
   proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}     # selection judge (unchanged)
   qwen3: {id: Qwen/Qwen3-8B, quant: 4bit, mode: logit, batch: 4}                # organizers' judge model, thinking off

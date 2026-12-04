@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import torch
 
-from .model import get_layers, model_device
+from .model import encode, get_layers, model_device
 
 
 @torch.no_grad()
@@ -41,7 +41,7 @@ def collect_lape(model, tok, sentences: dict, n_sent=256, max_len=64, batch_size
             st["ci"] = ci
             sents = sentences[c][:n_sent]
             for s in range(0, len(sents), batch_size):
-                enc = tok(sents[s:s + batch_size], return_tensors="pt", padding=True, truncation=True,
+                enc = encode(tok, sents[s:s + batch_size], return_tensors="pt", padding=True, truncation=True,
                           max_length=max_len)
                 m = enc["attention_mask"].clone().float()
                 m[torch.arange(m.shape[0]), m.argmax(1)] = 0.0

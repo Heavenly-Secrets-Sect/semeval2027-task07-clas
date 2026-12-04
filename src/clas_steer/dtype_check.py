@@ -14,7 +14,7 @@ import torch
 
 from .collect import collect_stats
 from .data import load_lines
-from .model import chat_text, generate, get_layers, load_model, model_device
+from .model import chat_text, encode, generate, get_layers, load_model, model_device
 from .steer import SteerConfig, SteeringController
 
 DEFAULT_PROMPTS = ["How can I improve my time management skills?",
@@ -25,7 +25,7 @@ DEFAULT_PROMPTS = ["How can I improve my time management skills?",
 def _steered_logits(model, tok, items, ctrl):
     tok.padding_side = "left"
     texts = [chat_text(tok, it["prompt"]) for it in items]
-    enc = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model_device(model))
+    enc = encode(tok, texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model_device(model))
     ctrl.set_batch(items)
     with torch.no_grad():
         return model(**enc).logits.float().cpu(), enc["attention_mask"].cpu()

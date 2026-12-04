@@ -30,7 +30,7 @@ from typing import Optional
 
 import torch
 
-from .model import chat_text, get_layers, model_device
+from .model import chat_text, encode, get_layers, model_device
 from .steer import SteerConfig, build_vector
 
 LN2 = math.log(2.0)
@@ -253,7 +253,7 @@ def generate_decision(model, tok, items: list, ctrl: Optional[DecisionController
     done = 0
     for s in range(0, len(order), batch_size):
         b = order[s:s + batch_size]
-        enc = tok([texts[i] for i in b], return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+        enc = encode(tok, [texts[i] for i in b], return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
         ids, am = enc["input_ids"], enc["attention_mask"]
         B = ids.shape[0]
         if ctrl is not None:
@@ -364,7 +364,7 @@ def score_heads(model, tok, prompts: list, stats, default_lang: str = "en", laye
     try:
         for s0 in range(0, len(prompts), batch_size):
             chunk = [chat_text(tok, p) for p in prompts[s0:s0 + batch_size]]
-            enc = tok(chunk, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+            enc = encode(tok, chunk, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
             pos = (enc["attention_mask"].cumsum(-1) - 1).clamp_min(0)
             model(input_ids=enc["input_ids"], attention_mask=enc["attention_mask"], position_ids=pos,
                   use_cache=False, **_logits_kw(model))

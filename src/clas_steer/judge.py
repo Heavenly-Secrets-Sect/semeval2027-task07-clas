@@ -12,7 +12,7 @@ import re
 
 import torch
 
-from .model import model_device
+from .model import encode, model_device
 
 OR_SYSTEM = """You are an impartial judge evaluating a response from a language steering experiment. A question was asked in {source}, and the model was steered to respond in {target}.
 
@@ -87,7 +87,7 @@ class Judge:
         self.meta: list = []
 
     def _digits(self, texts, dev):
-        enc = self.tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+        enc = encode(self.tok, texts, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
         logits = self.model(**enc).logits[:, -1].float()
         full = torch.softmax(logits, -1)
         mass = full[:, self.digit_ids].sum(-1).cpu()
@@ -123,7 +123,7 @@ class Judge:
                     res[i] = (int(p[j].argmax()), float((p[j] * w).sum()))
                     meta[i] = {"src": "logit", "mass": float(mass[j])}
             else:
-                enc = self.tok([prompts[i] for i in b], return_tensors="pt", padding=True,
+                enc = encode(self.tok, [prompts[i] for i in b], return_tensors="pt", padding=True,
                                add_special_tokens=False).to(dev)
                 gen = self.model.generate(**enc, max_new_tokens=self.cot_tokens, do_sample=False,
                                           temperature=None, top_p=None, top_k=None,

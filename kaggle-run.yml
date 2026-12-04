@@ -4,11 +4,12 @@
 # scores 8 items -> partial zip) and exits non-zero within minutes on any failure (no separate r0 release).
 #   s1 Llama-3.1-8B L2-3 | s2 Llama L4-5 + L6 r0.375/0.75 | s3 Mistral-7B L2-3 | s4 Mistral L4-5 + L6 r0.375/0.75
 #   s5 Qwen2.5-7B L2-3 | s6 Qwen L4 + L5/L8 r0.375/0.75 | s7 fixed explanation-judge re-score of the c3-r1 s5 design
+#   s8 tiny-aya-global full selection (release ALONE, sessions list [8]; c3-r1-s2 died on token_type_ids)
 #   (s1-s6: ratios 0.25/0.375/0.5/0.75, probe-gate x1 twin at every point, c3-r1 base re-run as anchor)
 # Other C3 stages: c3-r1-s2 (tiny-aya selection) = STAGE=c3_select session 2 at the c3-r1 commit;
 # c3-r2 = "STAGE=c3_report bash run_kaggle.sh {session}" once `python -m clas_steer.pins` has written the pins.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 7
+sessions: 8
 accelerator: gpu         # 2 x Tesla T4
 internet: true           # clone, pip, model/dataset downloads
 budget_hours: 11.5       # bot max; Kaggle limit 12 h (a started session runs to the cap even at 0 quota); HARD_STOP 10.25 h; planned <= ~5 h

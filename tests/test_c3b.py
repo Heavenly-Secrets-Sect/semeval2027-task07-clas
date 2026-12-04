@@ -23,7 +23,7 @@ REP = yaml.safe_load((ROOT / "configs" / "c3_report.yaml").read_text())
 
 def test_grid_manifest_and_arms():
     S = GRID["sessions"]
-    assert set(S) == set(range(1, 8)) and S[7]["role"] == "agreement"
+    assert set(S) == set(range(1, 9)) and S[7]["role"] == "agreement" and S[8]["role"] == "select"
     assert GRID["judges"]["qwen3_cot"]["cot_tokens"] == 512
     r1_base = {"meta-llama/Llama-3.1-8B-Instruct": [6, 0.5], "mistralai/Mistral-7B-Instruct-v0.3": [6, 0.5],
                "Qwen/Qwen2.5-7B-Instruct": [8, 0.5]}
@@ -44,7 +44,7 @@ def test_grid_manifest_and_arms():
     pts = {(a.layer, a.ratio) for k in (1, 2) for a in C.build_grid_session(GRID, S[k]) if a.kind == "dm" and not a.gate}
     assert {(l, r) for l in (2, 3, 4, 5) for r in (0.25, 0.375, 0.5, 0.75)} <= pts and {(6, 0.375), (6, 0.75)} <= pts
     km = yaml.safe_load((ROOT / "kaggle-run.yml").read_text())
-    assert km["sessions"] == 7 and "STAGE=c3_grid" in km["run"] and km["secrets"] == ["HF_TOKEN"]
+    assert km["sessions"] == 8 and "STAGE=c3_grid" in km["run"] and km["secrets"] == ["HF_TOKEN"]
     assert km["budget_hours"] == 11.5
 
 
@@ -294,3 +294,66 @@ def test_pins_clear_errored_and_latest_done_selection(tmp_path):
                                       ("dm_l2_r0.5", 0.5)], _comp(0.025, 0.009))
     res = P.build_pins([bad, good, ll])
     assert res["proposed"]["gate_mult"] == 1.0 and res["provenance"]["aya"]["lss_proxy_q0_29"] == 0.7
+
+
+def test_token_type_ids_never_reach_the_model():
+    """tiny-aya-global (Cohere2) tokenizers return token_type_ids; c3-r1-s2 died on them in generate()."""
+    from clas_steer import model as M
+
+    class TT:
+        pad_token_id, eos_token, pad_token, padding_side = 0, "e", "p", "left"
+
+        def __call__(self, texts, **kw):
+            from transformers import BatchEncoding
+            ids = torch.ones(len(texts), 3, dtype=torch.long)
+            return BatchEncoding({"input_ids": ids, "attention_mask": torch.ones_like(ids),
+                                  "token_type_ids": torch.zeros_like(ids)})
+
+        def apply_chat_template(self, msgs, **kw):
+            return msgs[-1]["content"]
+
+        def decode(self, ids, skip_special_tokens=True):
+            return "ok"
+
+        def encode(self, s, add_special_tokens=False):
+            return [ord(s[-1])]
+
+    seen = []
+
+    class Gen(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.zeros(1))
+
+        def generate(self, **kw):
+            seen.append(set(kw))
+            return torch.cat([kw["input_ids"], kw["input_ids"][:, :1]], 1)
+
+        def forward(self, **kw):
+            seen.append(set(kw))
+            return type("O", (), {"logits": torch.zeros(kw["input_ids"].shape[0], 3, 64)})()
+
+    tok, m = TT(), Gen()
+    assert "token_type_ids" not in M.encode(tok, ["a", "b"], return_tensors="pt")
+    M.generate(m, tok, [{"prompt": "a"}, {"prompt": "b"}], max_new_tokens=1)
+    j = J.Judge(m, tok, mode="logit")
+    j.score([{"src_name": "English", "tgt_name": "German", "question": "q", "response": "r"}], "or")
+    assert seen and all("token_type_ids" not in k for k in seen)
+    import re as _re
+    for f in (ROOT / "src" / "clas_steer").glob("*.py"):                      # no raw tokenizer encode left anywhere
+        src = f.read_text()
+        assert not _re.search(r"(?<![\w.])tok\(|self\.tok\(", src.replace("def encode(tok", "")) or f.name == "model.py", f.name
+
+
+def test_aya_select_session_design():
+    s = GRID["sessions"][8]
+    assert s["model"] == "CohereLabs/tiny-aya-global" and s["fallbacks"] == [] and s["role"] == "select"
+    cfg = dict(GRID, **{k: s[k] for k in ("grid", "lape", "components")})
+    A_ = C.build_select_A(cfg, 36)
+    grid = [a for a in A_ if a.role == "grid"]
+    assert len(grid) == 36 and min(a.layer for a in grid) == 2
+    assert {a.name for a in A_ if a.kind == "lape"} == {"lape_r1", "lape_r3", "lape_r5", "lape_r8"}
+    B = C.build_select_B(cfg, C.resolve_alpha(grid[0], [1.0] * 36))
+    assert [b.name for b in B] == ["gate_m1", "gate_m1.5", "orth_k8", "gate_orth_m1", "vs_rest", "rand_dir_s42",
+                                   "rand_dir_s123", "rand_dir_s2024"]
+    assert C.smoke_point(cfg, s, "select", None, 36) == (2, 1.0)

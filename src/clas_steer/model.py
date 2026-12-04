@@ -56,6 +56,16 @@ def load_model(model_id: str, dtype: str = "auto", quant: str = "none", device: 
     return model, tok
 
 
+def encode(tok, texts, **kw):
+    """tok(texts, **kw) without `token_type_ids`: some tokenizers (CohereLabs/tiny-aya-global, Cohere2) return them and
+    generate() / forward() of decoder-only models reject or misuse them (c3-r1-s2: ValueError model_kwargs not used).
+    Every encode for generation or a forward pass goes through here."""
+    enc = tok(texts, **kw)
+    if "token_type_ids" in enc:
+        enc.pop("token_type_ids")
+    return enc
+
+
 def get_layers(model) -> torch.nn.ModuleList:
     for path in ("model.layers", "model.language_model.layers", "language_model.model.layers",
                  "transformer.h", "gpt_neox.layers"):
@@ -100,7 +110,7 @@ def generate(model, tok, items: list, controller=None, max_new_tokens: int = 128
         idxs.sort(key=lambda i: lens[i])
         for s in range(0, len(idxs), batch_size):
             b = idxs[s:s + batch_size]
-            enc = tok([texts[i] for i in b], return_tensors="pt", padding=True,
+            enc = encode(tok, [texts[i] for i in b], return_tensors="pt", padding=True,
                       add_special_tokens=False).to(dev)
             if controller is not None:
                 controller.set_batch([items[i] for i in b])
