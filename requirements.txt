@@ -1,12 +1,14 @@
 # Kaggle/local runtime for clas_steer (torch comes preinstalled on Kaggle; install it yourself locally).
 # Hardening brief 2026-12-04: exact pins for what c3-r1 (4217dd7, 5 sessions exit 0) installed over the Kaggle image
 # (pip log: huggingface-hub 0.36.2; transformers resolved to the last 4.x = 4.57.6 under ">=4.51,<5"). Never -U.
-# accelerate / bitsandbytes / numpy / pandas / pyarrow / pyyaml: kept at the Kaggle image versions (as in c3-r1, where
-# the >= constraints were already satisfied, so nothing was installed); pip_freeze.txt in every zip records them.
+# accelerate / bitsandbytes: NO pip freeze exists in any c3-r1 zip (only pip_install.log, -q), so the exact versions c3-r1
+# used are unknown. Pinned to the latest releases before the c3-r1 launch (2026-12-03): accelerate 1.16.0 (2026-11-16),
+# bitsandbytes 0.50.2 (2026-08-27; what pip installs when the image lacks it). The in-session smoke covers both (fp16
+# generator with device_map, 4-bit judges); run_kaggle.sh asserts every == pin after install; pip_freeze.txt is zipped.
 transformers==4.57.6
 huggingface_hub==0.36.2
-accelerate>=0.33
-bitsandbytes>=0.43; platform_system == "Linux"
+accelerate==1.16.0
+bitsandbytes==0.50.2; platform_system == "Linux"
 numpy
 pandas
 pyarrow

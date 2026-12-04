@@ -61,7 +61,8 @@ def _json(z, name):
 def read_session(path) -> dict:
     with zipfile.ZipFile(path) as z:
         summ = _json(z, "out/summary.json") or {}
-        return {"path": str(path), "stage": summ.get("stage", ""), "session": summ.get("session"),
+        sn = _find(z, "out/summary.json")
+        return {"path": str(path), "time": tuple(z.getinfo(sn).date_time) if sn else (0,), "stage": summ.get("stage", ""), "session": summ.get("session"),
                 "role": summ.get("role", ""), "model_used": summ.get("model_used", ""),
                 "fallback": bool(summ.get("fallback", False)), "status": summ.get("status", ""),
                 "results": _csv(z, "out/results_proxy.csv"), "components": _csv(z, "out/components_proxy.csv"),
@@ -99,15 +100,20 @@ def edge_problems(base, tried) -> list:
     return out
 
 
+def latest_selection(sel: list) -> dict:
+    """The selection session to trust: the latest DONE one (by the time of its summary.json), else the latest."""
+    sel = sorted(sel, key=lambda s: s["time"])
+    done = [s for s in sel if s["status"] == "DONE"]
+    return (done or sel)[-1]
+
+
 def model_pin(sessions: list) -> dict:
     """sessions: read_session() dicts of ONE model (no fallbacks). Returns the pin + provenance or raises PinError."""
     sel = [s for s in sessions if s["role"] == "select"]
     grid = [s for s in sessions if s["role"] == "grid"]
     if not sel:
         raise PinError("no c3-r1 select session")
-    if len(sel) > 1:   # e.g. a rerun: use the latest DONE one
-        sel = [s for s in sel if s["status"] == "DONE"][-1:] or sel[-1:]
-    r1 = sel[0]
+    r1 = latest_selection(sel)
     pts = {}
     src = {}
     for p, v in dm_points(r1["results"]).items():
@@ -192,7 +198,7 @@ def build_pins(paths) -> dict:
     for key, ss in by.items():
         sel = [s for s in ss if s["role"] == "select"]
         if sel:
-            comp[key] = sel[-1]["components"]
+            comp[key] = latest_selection(sel)["components"]
         try:
             mp = model_pin(ss)
             out["pins"][key] = mp["pin"]
@@ -207,15 +213,21 @@ def build_pins(paths) -> dict:
     return out
 
 
-def write_yaml(cfg_path: Path, pins: dict):
-    """Replace the one-line `  <key>: {...}` entries under `pins:`; keys without a verified pin stay null."""
+NULL_PIN = {"layer": None, "layer_frac": None, "ratio": None, "lape_rate": None, "proposed": None}
+
+
+def write_yaml(cfg_path: Path, pins: dict, clear=()):
+    """Replace the one-line `  <key>: {...}` entries under `pins:`. Keys in `clear` (models that now fail a check)
+    are reset to null, so an old pin can never survive a failed re-check."""
     lines = cfg_path.read_text(encoding="utf-8").splitlines()
     i0 = next(i for i, l in enumerate(lines) if l.startswith("pins:"))
     for i in range(i0 + 1, len(lines)):
         if not lines[i].startswith("  "):
             break
         m = re.match(r"^  (\w+):\s*\{", lines[i])
-        if m and m.group(1) in pins:
+        if m and m.group(1) in clear and m.group(1) not in pins:
+            lines[i] = f"  {m.group(1)}: {json.dumps(NULL_PIN)}   # cleared by clas_steer.pins: failed a check (see c3_report_pins.json)"
+        elif m and m.group(1) in pins:
             p = pins[m.group(1)]
             body = json.dumps({"layer": p["layer"], "layer_frac": None, "ratio": p["ratio"], "lape_rate": p["lape_rate"],
                                "proposed": p["proposed"]})
@@ -233,9 +245,9 @@ def main(argv=None) -> int:
     print(json.dumps({k: res[k] for k in ("pins", "errors", "proposed", "proposed_reasons")}, indent=1, default=str))
     if a.json:
         Path(a.json).write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
-    if a.write and res["pins"]:
+    if a.write:
         write_yaml(Path(a.write), res["pins"] if res["proposed"] is not None else
-                   {k: dict(v, proposed=None) for k, v in res["pins"].items()})
+                   {k: dict(v, proposed=None) for k, v in res["pins"].items()}, clear=set(res["errors"]))
     return 0 if not res["errors"] and res["proposed"] is not None else 1
 
 

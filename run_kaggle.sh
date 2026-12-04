@@ -28,6 +28,7 @@ OUT="${CI_OUTPUT_DIR:-/kaggle/working}"
 WORK="${CI_WORK_DIR:-/kaggle/temp/work}"
 BUDGET_HOURS="${BUDGET_HOURS:-11.5}"
 export BUDGET_HOURS
+export HF_HOME="${HF_HOME:-/kaggle/temp/hf}"    # HF caches outside $WORK (never zipped); /kaggle/temp has the disk
 HARD_STOP=$(awk -v t="$SESSION_T0" -v b="$BUDGET_HOURS" 'BEGIN { printf "%d", t + (b - 1.25) * 3600 }')
 export HARD_STOP
 cd "$(dirname "$0")"
@@ -85,8 +86,30 @@ case "$STAGE" in
     pip install -q fasttext-wheel >>"$PIPLOG" 2>&1 || pip install -q fasttext >>"$PIPLOG" 2>&1 \
       || echo "WARN: fasttext could not be installed (see pip_install.log)" >&2
     pip freeze > "$ZIPDIR/pip_freeze.txt" 2>/dev/null || true      # exact environment of this session, in the zip
-    python -c "import torch, transformers, huggingface_hub; print('torch', torch.__version__, 'transformers', transformers.__version__, 'hub', huggingface_hub.__version__)" \
-      | tee "$ZIPDIR/env.txt"
+    # hardening rule 2: the pinned versions must be the ones actually importable, else stop before any download
+    if ! python - <<'PYV' 2>&1 | tee "$ZIPDIR/env.txt"; then
+import re, sys
+import torch, transformers, huggingface_hub, accelerate
+want = {}
+for line in open("requirements.txt"):
+    m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;#]+)", line)
+    if m:
+        want[m.group(1).lower().replace("_", "-")] = m.group(2)
+have = {"transformers": transformers.__version__, "huggingface-hub": huggingface_hub.__version__,
+        "accelerate": accelerate.__version__}
+try:
+    import bitsandbytes
+    have["bitsandbytes"] = bitsandbytes.__version__
+except Exception as e:  # noqa: BLE001
+    have["bitsandbytes"] = f"IMPORT FAILED {type(e).__name__}"
+print("torch", torch.__version__, have)
+bad = {k: (v, have.get(k)) for k, v in want.items() if k in have and have[k] != v}
+if bad:
+    print("PINNED VERSION MISMATCH (wanted, installed):", bad)
+    sys.exit(1)
+PYV
+      echo "environment check failed (see env.txt)" >&2; exit 5
+    fi
     export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
     export CLAS_ZIP_DIR="$OUT"                       # partial zips land next to the final one
     export CLAS_MODEL_DIR="${CLAS_MODEL_DIR:-/kaggle/temp/models}"   # gated snapshots: outside $WORK, never zipped

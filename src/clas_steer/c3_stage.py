@@ -392,6 +392,48 @@ def make_items(plan, qs, kind="none"):
     return out
 
 
+EMPTY_MAX = 0.5          # an arm whose outputs are > 50% empty / letter-free is FAILED (not a result)
+
+
+def is_empty_output(o: str) -> bool:
+    """Empty, or no letter of any script at all (only punctuation, digits, whitespace, U+FFFD). Degenerate but
+    real text (repetition, wrong language) is NOT empty: steering collapse is a result, not a failure."""
+    return not any(ch.isalpha() for ch in (o or ""))
+
+
+def output_sanity(outs: list, finite: bool) -> tuple:
+    """(ok, info) for one arm: hidden states finite throughout AND empty/letter-free rate <= EMPTY_MAX."""
+    n_empty = sum(is_empty_output(o) for o in outs)
+    rate = n_empty / max(len(outs), 1)
+    info = {"finite": bool(finite), "empty_rate": round(rate, 4), "n": len(outs)}
+    ok = bool(finite) and rate <= EMPTY_MAX
+    if not ok:
+        info["reason"] = "non-finite hidden states" if not finite else f"empty/letter-free outputs {rate:.0%} > {EMPTY_MAX:.0%}"
+    return ok, info
+
+
+class FiniteWatch:
+    """Forward hooks on the steered layer(s) and the last decoder layer: flag any non-finite hidden state
+    (steer.py clamps its own fp16 result, so this also watches the layers after it)."""
+
+    def __init__(self, model, layers=()):
+        from .model import get_layers
+        ls = get_layers(model)
+        idx = sorted({len(ls) - 1, *[int(l) for l in layers if l is not None]})
+        self.finite = True
+        self.hs = [ls[i].register_forward_hook(self._hook) for i in idx]
+
+    def _hook(self, mod, args, out):
+        h = out[0] if isinstance(out, tuple) else out
+        if self.finite and not bool(torch.isfinite(h).all()):
+            self.finite = False
+
+    def close(self):
+        for h in self.hs:
+            h.remove()
+        self.hs = []
+
+
 def _trace_rows(trace):
     tr = {}
     for e in trace:
@@ -413,6 +455,9 @@ def gen_arm(cfg, models, stats, lape_path, arm: C3Arm, plan, qs, flores, gens: P
     path = gens / f"{arm.name}.json"
     if path.exists():
         log(f"gen {arm.name}: cached")
+        return
+    if (gens / f"{arm.name}.failed.json").exists():
+        log(f"gen {arm.name}: FAILED earlier in this session (not retried)")
         return
     model, tok = models.gen()
     items = make_items(plan, qs, "prompt" if arm.kind == "prompt" else "none")
@@ -442,6 +487,7 @@ def gen_arm(cfg, models, stats, lape_path, arm: C3Arm, plan, qs, flores, gens: P
     t0 = time.time()
     if ctrl is not None:
         ctrl.attach(model)
+    watch = FiniteWatch(model, [arm.layer])
     try:
         if arm.manual:
             darm = DArm(name=arm.name, family=arm.family, alpha=float(arm.alpha), gate=arm.cgate_tau is not None,
@@ -450,14 +496,21 @@ def gen_arm(cfg, models, stats, lape_path, arm: C3Arm, plan, qs, flores, gens: P
         else:
             outs = generate(model, tok, items, controller=ctrl, max_new_tokens=T, batch_size=cfg.get("batch_size", 32))
     finally:
+        watch.close()
         if ctrl is not None:
             ctrl.detach()
     del model, tok
     gens.mkdir(parents=True, exist_ok=True)
+    ok, info = output_sanity(outs, watch.finite)
+    if not ok:
+        log(f"ARM FAILED (sanity, not a result): {arm.name}: {info}")
+        (gens / f"{arm.name}.failed.json").write_text(json.dumps({"name": arm.name, "arm": arm.to_dict(), **info,
+                                                                  "examples": outs[:3]}, ensure_ascii=False))
+        return
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps({
         "name": arm.name, "arm": arm.to_dict(), "model_used": cfg["model_used"], "max_new_tokens": T,
-        "seconds": time.time() - t0, "n_heads": n_heads,
+        "seconds": time.time() - t0, "n_heads": n_heads, "sanity": info,
         "trace": _trace_rows(getattr(trace_src, "trace", []) if trace_src is not None else []),
         "items": [{**{k: it[k] for k in ("track", "src", "tgt", "qidx", "question")}, "output": o}
                   for it, o in zip(items, outs)]}, ensure_ascii=False), encoding="utf-8")
@@ -620,25 +673,36 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
     if sc.calls == 0 or steered == generate(model, tok, si, None, max_new_tokens=16, batch_size=8):
         raise SmokeError(f"DiffMean hook did not change anything (calls={sc.calls})")
     # real batch x real length, probe-gated + content-orthogonal path (the c3-r1b/c3-r2 arms) -> outputs the judges score
-    st_g = collect_stats(model, tok, {c: flores[c] for c in codes}, probe_layers=[mid], n_sent=32,
+    # the session's own extreme point: LOWEST layer it will steer, HIGHEST ratio it will use there
+    lo_layer, hi_ratio = (cfg["_smoke_point"](n_layers) if callable(cfg.get("_smoke_point")) else (mid, 0.5))
+    st_g = collect_stats(model, tok, {c: flores[c] for c in codes}, probe_layers=sorted({mid, lo_layer}), n_sent=32,
                          max_len=int(cfg.get("max_len", 64)), batch_size=int(cfg.get("collect_batch", 16)),
                          log=lambda *a: None)
     big_s = [dict(it, src=it["src"] if it["src"] in codes else "en", tgt="fr" if it["src"] != "fr" else "de") for it in big]
-    gc_ = SteeringController(st_g, SteerConfig(layers=[mid], alpha=0.5 * float(st_g.layer_norm(mid)), gate=True,
-                                               gate_floor=0.1, orth_k=4), record_trace=True)
-    gc_.attach(model)
-    t_big = time.time()
-    try:
-        big_out = generate(model, tok, big_s, gc_, max_new_tokens=T, batch_size=bs)
-    finally:
-        gc_.detach()
-    rep["real_batch"] = {"n": len(big_s), "batch_size": bs, "max_new_tokens": T, "seconds": round(time.time() - t_big, 1),
-                         "gate_calls": gc_.calls, "trace_steps": len(getattr(gc_, "trace", [])),
-                         "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
-                         "empty": sum(not o.strip() for o in big_out)}
-    if gc_.calls == 0 or rep["real_batch"]["empty"] > len(big_s) // 2:
-        raise SmokeError(f"gated real-batch generation failed: {rep['real_batch']}")
-    log(f"SMOKE: real batch OK {rep['real_batch']}")
+    rep["real_batch"] = {}
+    big_out = None
+    for tag, gate in (("plain", False), ("gate_orth", True)):
+        sc_b = SteeringController(st_g, SteerConfig(layers=[lo_layer], alpha=hi_ratio * float(st_g.layer_norm(lo_layer)),
+                                                    gate=gate, gate_floor=0.1, orth_k=4 if gate else 0),
+                                  record_trace=gate)
+        sc_b.attach(model)
+        watch = FiniteWatch(model, [lo_layer])
+        t_big = time.time()
+        try:
+            outs = generate(model, tok, big_s, sc_b, max_new_tokens=T, batch_size=bs)
+        finally:
+            watch.close()
+            sc_b.detach()
+        ok, info = output_sanity(outs, watch.finite)
+        info.update({"layer": lo_layer, "ratio": hi_ratio, "batch_size": bs, "max_new_tokens": T, "calls": sc_b.calls,
+                     "seconds": round(time.time() - t_big, 1),
+                     "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None})
+        rep["real_batch"][tag] = info
+        if sc_b.calls == 0 or not ok:
+            raise SmokeError(f"real-batch generation at L{lo_layer} r{hi_ratio} ({tag}) failed: {info}")
+        log(f"SMOKE: real batch {tag} OK {info}")
+        if gate:
+            big_out = outs
     try:
         _ = get_layers(model)[0].mlp.act_fn
         ls = collect_lape(model, tok, {c: flores[c][:8] for c in codes}, n_sent=8, max_len=32, batch_size=8,
@@ -704,8 +768,13 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
                 raise SmokeError(f"judge {k} returned non-finite scores")
             if spec.get("mode", "logit") == "logit" and (pc["mean_digit_mass"] or 0) < 0.5:
                 raise SmokeError(f"judge {k} {crit}: probability mass on valid ratings {pc['mean_digit_mass']} < 0.5")
-            if pc["rated_rate"] < 0.9:
-                raise SmokeError(f"judge {k} {crit}: only {pc['rated_rate']:.2f} of the items rated {pc}")
+            if spec.get("mode", "logit") == "cot":      # forced reads are a fallback, not a parse: gate on natural parses
+                need = float(spec.get("min_parse_rate", 0.9))
+                if pc["parse_rate"] < need:
+                    raise SmokeError(f"judge {k} {crit}: natural parse rate {pc['parse_rate']:.2f} < {need} "
+                                     f"(forced {pc['forced']}, missing {pc['missing']} of {pc['n']})")
+            elif pc["rated_rate"] < 1.0:
+                raise SmokeError(f"judge {k} {crit}: unrated items {pc}")
             jr[crit] = {"mean": float(np.mean(vals)) / 2 if vals else None, **pc}
         rep["judges"][k] = jr
         log(f"SMOKE: judge {k} OK {jr}")
@@ -714,6 +783,21 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
     rep["judge_smoke_or_mean"] = rep["judges"][primary]["or"]["mean"]
     log(f"SMOKE: OK {rep}")
     return rep
+
+
+def smoke_point(cfg: dict, sess: dict, role: str, pin, n_layers: int) -> tuple:
+    """(lowest layer, highest ratio at it) that this session will steer: the riskiest point for fp16 and hooks."""
+    if role == "grid":
+        dm = [a for a in build_grid_session(cfg, sess) if a.kind == "dm"]
+        lo = min(a.layer for a in dm)
+        return lo, max(a.ratio for a in dm if a.layer == lo)
+    if role == "select":
+        return grid_layers(n_layers, cfg["grid"]["layer_fracs"])[0], float(max(cfg["grid"]["ratios"]))
+    if role == "agreement":
+        return grid_layers(n_layers, [cfg["agreement"]["layer_frac"]])[0], float(max(cfg["agreement"]["ratios"]))
+    l = int(pin["layer"]) if pin.get("layer") is not None else grid_layers(n_layers, [pin["layer_frac"]])[0]
+    m = (pin.get("proposed") or {}).get("gate_mult") or 1.0
+    return l, float(pin["ratio"]) * max(1.0, float(m))
 
 
 def _prefix_agree(a: str, b: str) -> float:
@@ -1024,6 +1108,7 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         return lid
 
     # ---- smoke gate (c3-r0 inside every session) ------------------------------------------------
+    cfg["_smoke_point"] = lambda nl: smoke_point(cfg, sess, role, pin, nl)
     sp = work / "smoke_ok.json"
     if sp.exists():
         smoke = json.loads(sp.read_text())
@@ -1117,7 +1202,8 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
             ok, _ = ledger.run(kind, a.name, lambda a=a: gen_arm(cfg, models, stats, lp, a, plan, qs, flores, gens, work),
                                units=n_items, extra_s=reserve)
             if ok:
-                pending["items"] += n_items
+                if (gens / f"{a.name}.json").exists():       # a sanity-FAILED arm leaves only <arm>.failed.json
+                    pending["items"] += n_items
                 checkpoint()
 
     def judge_jobs(arms, jkey, report_fn):
@@ -1280,9 +1366,13 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
                     "gpu_hours", "notes", "data_hash"])
         w.writerows(rows_out)
     (out / "config_used.yaml").write_text(yaml.safe_dump({k: v for k, v in cfg.items() if not k.startswith("_")}))
+    failed = sorted(f.name[:-len(".failed.json")] for f in gens.glob("*.failed.json"))
+    if failed:
+        write_csv(out / "failed_arms.csv", [json.loads((gens / f"{n}.failed.json").read_text()) | {"arm": n} for n in failed])
+        log(f"FAILED ARMS (sanity; not results): {failed}")
     done_primary = sum((scores / primary / f"{a.name}.json").exists() for a in armsAll)
     status = "DONE" if done_primary == len([a for a in armsAll if not (a.manual and not allow_expl)]) else "INCOMPLETE"
-    save_summary(status=status, base=state["base"], n_scored_primary=done_primary)
+    save_summary(status=status, base=state["base"], n_scored_primary=done_primary, failed_arms=failed)
     log(f"C3 done: {status}; {done_primary}/{len(armsAll)} arms scored by {primary}; {(time.time() - t0) / 3600:.2f} h")
     return 0 if done_primary > 0 else 6
 

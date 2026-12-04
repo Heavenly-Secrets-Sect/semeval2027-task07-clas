@@ -235,3 +235,62 @@ def test_pins_refuse_edge_and_missing_aya(tmp_path):
     assert "lowest_layer" in res["errors"]["llama"] and "smallest_ratio_at_layer" in res["errors"]["llama"]
     assert res["proposed"] is None and "aya" in res["proposed_reasons"]["error"]
     assert P.main([str(p) for p in z]) == 1
+
+
+# ---------------------------------------------------------------- checker round (2026-12-04)
+def test_output_sanity_and_finite_watch():
+    assert C.is_empty_output("") and C.is_empty_output(" ... 123 �") and not C.is_empty_output("la la la la")
+    ok, info = C.output_sanity(["Hallo Welt", "", "!!!", "ja ja ja"], True)
+    assert ok and info["empty_rate"] == 0.5                                   # collapse text is a result, not a failure
+    ok, info = C.output_sanity(["", "", "x"], True)
+    assert not ok and "empty" in info["reason"]
+    ok, info = C.output_sanity(["fine"], False)
+    assert not ok and "non-finite" in info["reason"]
+
+    class Inf(torch.nn.Module):
+        def forward(self, x):
+            return x * float("inf")
+
+    m = torch.nn.Module()
+    m.model = torch.nn.Module()
+    m.model.layers = torch.nn.ModuleList([torch.nn.Identity(), Inf(), torch.nn.Identity()])
+    w = C.FiniteWatch(m, [1])
+    x = torch.ones(1, 2)
+    for l in m.model.layers:
+        x = l(x)
+    assert not w.finite
+    w.close()
+    assert not m.model.layers[1]._forward_hooks
+
+
+def test_smoke_point_is_lowest_layer_highest_ratio():
+    S = GRID["sessions"]
+    assert C.smoke_point(GRID, S[1], "grid", None, 32) == (2, 0.75)
+    assert C.smoke_point(GRID, S[6], "grid", None, 28) == (4, 0.75)
+    SEL = yaml.safe_load((ROOT / "configs" / "c3_select.yaml").read_text())
+    assert C.smoke_point(SEL, SEL["sessions"][1], "select", None, 32) == (6, 2.0)
+    assert C.smoke_point(GRID, S[7], "agreement", None, 28) == (10, 2.0)
+    pin = {"layer": 4, "ratio": 0.5, "lape_rate": 8, "proposed": {"gate_mult": 1.5}}
+    assert C.smoke_point(REP, REP["sessions"][1], "report", pin, 32) == (4, 0.75)
+
+
+def test_pins_clear_errored_and_latest_done_selection(tmp_path):
+    LL, AYA = "meta-llama/Llama-3.1-8B-Instruct", "CohereLabs/tiny-aya-global"
+    cfgp = tmp_path / "c3_report.yaml"
+    txt = (ROOT / "configs" / "c3_report.yaml").read_text()
+    txt = txt.replace("  llama:   {layer_frac: null", '  llama:   {"layer": 6, "ratio": 0.5, "lape_rate": 8, "proposed": {}, "x": null')
+    cfgp.write_text(txt)
+    P.write_yaml(cfgp, {}, clear={"llama"})
+    assert yaml.safe_load(cfgp.read_text())["pins"]["llama"]["layer"] is None   # an old pin never survives a failure
+    # two aya selections: the older one DONE with a passing gate, a newer FAILED one -> the DONE one is used
+    import time as _t
+    good = _r1(tmp_path, "a_old.zip", AYA, [("dm_l9_r0.5", 0.7), ("dm_l6_r0.5", 0.6), ("dm_l12_r0.5", 0.6),
+                                             ("dm_l9_r0.25", 0.5), ("dm_l9_r1", 0.4)], _comp(0.03, 0.01))
+    _t.sleep(2.1)
+    bad = _zip(tmp_path / "a_new.zip", {"stage": "c3_select", "session": 2, "role": "select", "model_used": AYA,
+                                         "status": "INCOMPLETE"}, [_r("dm_l9_r0.5", 0.1)], _comp(-0.5, -0.6),
+               {"arm": "dm_l9_r0.5", "best_lape": {"arm": "lape_r1"}})
+    ll = _r1(tmp_path, "l.zip", LL, [("dm_l6_r0.5", 0.889), ("dm_l9_r0.5", 0.7), ("dm_l6_r0.25", 0.7), ("dm_l6_r1", 0.3),
+                                      ("dm_l2_r0.5", 0.5)], _comp(0.025, 0.009))
+    res = P.build_pins([bad, good, ll])
+    assert res["proposed"]["gate_mult"] == 1.0 and res["provenance"]["aya"]["lss_proxy_q0_29"] == 0.7
