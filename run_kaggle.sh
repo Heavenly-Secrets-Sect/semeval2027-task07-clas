@@ -11,7 +11,8 @@ export SESSION_T0
 # STAGE=c2_night           C2: Fox-style decision-step steering ablation; session 1 = base+heads+steps, 2 = base+gate+all3
 # STAGE=c3_select          C3 r1: s1 Llama-3.1-8B, s2 tiny-aya-global, s3 Qwen2.5-7B, s4 Mistral-7B selection; s5 judge agreement
 # STAGE=c3_report          C3 r2: held-out report of the pinned configs (refuses to start while a pin is null)
-# Env: BUDGET_HOURS (default 9 = kaggle-run.yml budget_hours; the bot's hard limit is budget + 0.5 h),
+# STAGE=c3_grid            C3 r1b: low-layer DiffMean grid + gate twins (s1-s6), fixed explanation-judge re-score (s7)
+# Env: BUDGET_HOURS (default 11.5 = kaggle-run.yml budget_hours; the bot's hard limit is budget + 0.5 h),
 #      C3_SMOKE_ONLY=1 (c3-r0: access/hook/judge gate only), ALLOW_LLAMA_MIRROR=1 (owner policy: OFF by default;
 #      enables the ungated unsloth Llama mirror as s1 fallback), CLAS_MODEL / CLAS_JUDGE (c1/c2 overrides),
 #      HF_TOKEN (injected by the bot: manifest secrets) for the gated models; never printed.
@@ -25,7 +26,7 @@ SESSION="${1:?session}"
 STAGE="${STAGE:-smoke}"
 OUT="${CI_OUTPUT_DIR:-/kaggle/working}"
 WORK="${CI_WORK_DIR:-/kaggle/temp/work}"
-BUDGET_HOURS="${BUDGET_HOURS:-9}"
+BUDGET_HOURS="${BUDGET_HOURS:-11.5}"
 export BUDGET_HOURS
 HARD_STOP=$(awk -v t="$SESSION_T0" -v b="$BUDGET_HOURS" 'BEGIN { printf "%d", t + (b - 1.25) * 3600 }')
 export HARD_STOP
@@ -71,7 +72,7 @@ case "$STAGE" in
     echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$WORK/info.txt"
     ZIPDIR="$WORK"
     ;;
-  c1_smoke|c1_baseline_proxy|c2_night|c3_select|c3_report)
+  c1_smoke|c1_baseline_proxy|c2_night|c3_select|c3_report|c3_grid)
     SDIR="$WORK/$STAGE"; ZIPDIR="$SDIR/out"
     mkdir -p "$ZIPDIR"
     PIPLOG="$ZIPDIR/pip_install.log"
@@ -80,8 +81,12 @@ case "$STAGE" in
       echo "pip install of requirements.txt failed" >&2; exit 5
     fi
     # fasttext has no wheel for every Python version: try it separately and keep the log either way
+    # (the stage's smoke gate FAILS if fastText LID cannot load: it is needed for every score)
     pip install -q fasttext-wheel >>"$PIPLOG" 2>&1 || pip install -q fasttext >>"$PIPLOG" 2>&1 \
       || echo "WARN: fasttext could not be installed (see pip_install.log)" >&2
+    pip freeze > "$ZIPDIR/pip_freeze.txt" 2>/dev/null || true      # exact environment of this session, in the zip
+    python -c "import torch, transformers, huggingface_hub; print('torch', torch.__version__, 'transformers', transformers.__version__, 'hub', huggingface_hub.__version__)" \
+      | tee "$ZIPDIR/env.txt"
     export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
     export CLAS_ZIP_DIR="$OUT"                       # partial zips land next to the final one
     export CLAS_MODEL_DIR="${CLAS_MODEL_DIR:-/kaggle/temp/models}"   # gated snapshots: outside $WORK, never zipped

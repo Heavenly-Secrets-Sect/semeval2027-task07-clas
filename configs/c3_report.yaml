@@ -23,6 +23,7 @@ judges:
   proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}
 primary_judge: qwen3
 secondary_judges: [proxy]              # runs last, only while the deadline allows
+exploratory: false                     # heads/cgate dropped after c3-r1 (failed on Llama); smoke skips them
 heads: {beta: 0.0, seed: 42, frac: 0.05, layer_min_frac: 0.4, n_calib: 96, calib_langs: [en, fr, ar], default_lang: en, batch: 8}
 cgate: {tau: 0.05, lam_min: 0.1}
 quant: none

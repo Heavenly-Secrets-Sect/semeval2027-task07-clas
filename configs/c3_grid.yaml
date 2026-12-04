@@ -1,0 +1,71 @@
+# C3 round c3-r1b (stage c3_grid), written 2026-12-04 BEFORE any c3-r1b result. See cycles.md C3b and PROTOCOL change log.
+# Why: on Llama-3.1-8B and Mistral-7B the c3-r1 pinned base (dm_l6_r0.5) sat at the LOWEST grid layer; on Qwen2.5-7B the
+# base (dm_l8_r0.5) was inside the grid but layers < 5 were never tried. This round extends every 7-8B grid DOWN to
+# layer 2 (the design floor; layers 0-1 are next to the embeddings) and adds the intermediate ratios 0.375 / 0.75.
+# Every DiffMean point gets a probe-gate twin (gate x1, the only component that passed in c3-r1) so the gate gain is
+# measured at whatever point becomes the new base, in the same session. Every session re-runs the c3-r1 base
+# (`anchors`) so the pin writer (python -m clas_steer.pins) can verify that rows of different sessions are comparable.
+# Each session opens with the in-session self-smoke (access -> hooks -> real batch at 96 tokens -> EVERY judge of the
+# session scores 8 items -> partial zip) and exits non-zero within minutes on any failure. No tiny-aya session here:
+# the real tiny-aya-global selection runs as c3-r1-s2 (c3_select.yaml, session 2).
+cycle: c3
+pairs_file: configs/c3_pairs.yaml      # selection pairs x q0-29 = 360 items per arm (same items as c3-r1)
+sessions:
+  1: {role: grid, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct],
+      grid: {layers: [2, 3], ratios: [0.25, 0.375, 0.5, 0.75]}, anchors: [[6, 0.5]], gate_twins: {mult: 1.0, floor: 0.1}}
+  2: {role: grid, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct],
+      grid: {layers: [4, 5], ratios: [0.25, 0.375, 0.5, 0.75], extra_points: [[6, 0.375], [6, 0.75]]}, anchors: [[6, 0.5]],
+      gate_twins: {mult: 1.0, floor: 0.1}}
+  3: {role: grid, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: [],
+      grid: {layers: [2, 3], ratios: [0.25, 0.375, 0.5, 0.75]}, anchors: [[6, 0.5]], gate_twins: {mult: 1.0, floor: 0.1}}
+  4: {role: grid, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: [],
+      grid: {layers: [4, 5], ratios: [0.25, 0.375, 0.5, 0.75], extra_points: [[6, 0.375], [6, 0.75]]}, anchors: [[6, 0.5]],
+      gate_twins: {mult: 1.0, floor: 0.1}}
+  5: {role: grid, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [],
+      grid: {layers: [2, 3], ratios: [0.25, 0.375, 0.5, 0.75]}, anchors: [[8, 0.5]], gate_twins: {mult: 1.0, floor: 0.1}}
+  6: {role: grid, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [],
+      grid: {layers: [4], ratios: [0.25, 0.375, 0.5, 0.75], extra_points: [[5, 0.375], [5, 0.75], [8, 0.375], [8, 0.75]]},
+      anchors: [[8, 0.5]], gate_twins: {mult: 1.0, floor: 0.1}}
+  # s7: judge re-score of the c3-r1 s5 design with the FIXED explanation judge (512 tokens, forced 'Rating: [[' read when
+  # no rating is written, missing recorded as missing, parse rate in judge_parse.csv). The c3-r1 s5 generations are not
+  # shipped (they contain task data); greedy decoding regenerates them (same code path, same items) and the ingest
+  # compares the texts with the c3-r1 s5 zip.
+  7: {role: agreement, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], limit_q: 10, judges: [proxy, qwen3, qwen3_cot]}
+judges:
+  proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}     # selection judge (unchanged)
+  qwen3: {id: Qwen/Qwen3-8B, quant: 4bit, mode: logit, batch: 4}                # organizers' judge model, thinking off
+  qwen3_cot: {id: Qwen/Qwen3-8B, quant: 4bit, mode: cot, batch: 8, cot_tokens: 512}   # organizers' format, fixed parser
+primary_judge: proxy
+secondary_judges: [qwen3]
+exploratory: false                     # heads/cgate dropped for good after c3-r1 (failed on Llama)
+quant: none
+gen_dtype: auto
+fp32_max_params: 5.0e+9
+data_dir: data
+langs: ["ar", "de", "en", "es", "fr", "ja", "zh", "ru", "hi", "ko", "cs", "el", "fa", "vi", "uk", "mt", "no", "sw", "th", "tr"]
+n_sent: 256
+max_len: 64
+collect_batch: 16
+max_new_tokens: 96
+batch_size: 32
+n_boot: 1000
+judge_chunk: 4
+agreement:                             # session 7: identical to c3-r1 s5 (c3_select.yaml)
+  layer_frac: 0.375
+  ratios: [0.25, 0.5, 1.0, 2.0]
+  lape_rates: [1, 5]
+  component_ratio: 1.0
+release_generator: true
+release_judges: true
+priors:                                # c3-r1 measured (summary.json ledger_per_unit); replaced by in-session values
+  gen_hf_per_item_96: 0.47
+  manual_factor: 1.1
+  cgate_factor: 2.0
+  judge_logit_per_item: 0.75
+  judge_long_factor: 1.4
+  judge_cot_per_item: 8.0              # c3-r1 s5 3.9 s at 200 tokens; 512 tokens + forced retries: assume ~2x
+  download: 120
+  load: 240
+  smoke: 900                           # heavier gate now: real batch + every judge loads
+  stats: 400
+  lape_stats: 350

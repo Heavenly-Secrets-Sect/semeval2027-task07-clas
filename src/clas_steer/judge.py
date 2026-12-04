@@ -49,13 +49,50 @@ def parse_rating(text: str):
     return None
 
 
+FORCED_PREFIX = "\nRating: [["
+
+
+def strip_partial_rating(text: str) -> str:
+    """Drop a dangling, unfinished 'Rating: [' at the end so the forced prefix is not doubled."""
+    return re.sub(r"\s*Rating:?\s*\[*\s*$", "", text.rstrip())
+
+
+def parse_counts(meta: list) -> dict:
+    out = {"logit": 0, "parsed": 0, "forced": 0, "missing": 0}
+    for m in meta:
+        out[m["src"]] = out.get(m["src"], 0) + 1
+    n = max(len(meta), 1)
+    out["n"] = len(meta)
+    out["parse_rate"] = out["parsed"] / n
+    out["rated_rate"] = (out["logit"] + out["parsed"] + out["forced"]) / n
+    ms = [m["mass"] for m in meta if m.get("mass") is not None]
+    out["mean_digit_mass"] = float(sum(ms) / len(ms)) if ms else None
+    return out
+
+
 class Judge:
+    """score() returns [(argmax 0-2 | None, expected 0-2 | None)] and fills self.meta with one dict per item:
+    {"src": "logit" | "parsed" | "forced" | "missing", "mass": probability mass on '0','1','2' (logit/forced)}.
+    CoT mode (fixed 2026-12-04, c3-r1 judge.py:98 bug): an unparsed explanation is NEVER scored 0. The judge
+    gets cot_tokens (512) to write; if no rating appears, the explanation is continued with the forced prefix
+    '\nRating: [[' and the rating is read from the next-token distribution ("forced"); if even that has
+    < min_mass on the digits the rating is recorded as missing (None) and excluded from the means."""
+
     def __init__(self, model, tok, mode: str = "logit", batch_size: int = 16, max_resp_chars: int = 1500,
-                 cot_tokens: int = 256):
+                 cot_tokens: int = 512, min_mass: float = 0.5):
         self.model, self.tok, self.mode = model, tok, mode
-        self.bs, self.max_resp, self.cot_tokens = batch_size, max_resp_chars, cot_tokens
+        self.bs, self.max_resp, self.cot_tokens, self.min_mass = batch_size, max_resp_chars, cot_tokens, min_mass
         tok.padding_side = "left"
         self.digit_ids = [tok.encode(str(i), add_special_tokens=False)[-1] for i in (0, 1, 2)]
+        self.meta: list = []
+
+    def _digits(self, texts, dev):
+        enc = self.tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+        logits = self.model(**enc).logits[:, -1].float()
+        full = torch.softmax(logits, -1)
+        mass = full[:, self.digit_ids].sum(-1).cpu()
+        p = torch.softmax(logits[:, self.digit_ids], -1).cpu()
+        return p, mass
 
     def _prompt(self, kind, it, prefix=""):
         sysm = JUDGES[kind].format(source=it["src_name"], target=it["tgt_name"])
@@ -76,24 +113,41 @@ class Judge:
         prompts = [self._prompt(kind, it, prefix) for it in items]
         order = sorted(range(len(items)), key=lambda i: len(prompts[i]))
         res = [None] * len(items)
+        meta = [None] * len(items)
+        w = torch.tensor([0.0, 1.0, 2.0])
         for s in range(0, len(order), self.bs):
             b = order[s:s + self.bs]
-            enc = self.tok([prompts[i] for i in b], return_tensors="pt", padding=True,
-                           add_special_tokens=False).to(dev)
             if self.mode == "logit":
-                logits = self.model(**enc).logits[:, -1].float()
-                p = torch.softmax(logits[:, self.digit_ids], -1).cpu()
+                p, mass = self._digits([prompts[i] for i in b], dev)
                 for j, i in enumerate(b):
-                    exp = float((p[j] * torch.tensor([0.0, 1.0, 2.0])).sum())
-                    res[i] = (int(p[j].argmax()), exp)
+                    res[i] = (int(p[j].argmax()), float((p[j] * w).sum()))
+                    meta[i] = {"src": "logit", "mass": float(mass[j])}
             else:
+                enc = self.tok([prompts[i] for i in b], return_tensors="pt", padding=True,
+                               add_special_tokens=False).to(dev)
                 gen = self.model.generate(**enc, max_new_tokens=self.cot_tokens, do_sample=False,
                                           temperature=None, top_p=None, top_k=None,
                                           pad_token_id=self.tok.pad_token_id)
+                retry = []
                 for j, i in enumerate(b):
                     txt = self.tok.decode(gen[j, enc["input_ids"].shape[1]:], skip_special_tokens=True)
                     r = parse_rating(txt)
-                    res[i] = (r, float(r) if r is not None else 0.0)
+                    if r is not None:
+                        res[i] = (r, float(r))
+                        meta[i] = {"src": "parsed", "mass": None}
+                    else:
+                        retry.append((i, txt))
+                for k in range(0, len(retry), self.bs):
+                    part = retry[k:k + self.bs]
+                    p, mass = self._digits([prompts[i] + strip_partial_rating(t) + FORCED_PREFIX for i, t in part], dev)
+                    for j, (i, _) in enumerate(part):
+                        if float(mass[j]) >= self.min_mass:
+                            res[i] = (int(p[j].argmax()), float((p[j] * w).sum()))
+                            meta[i] = {"src": "forced", "mass": float(mass[j])}
+                        else:
+                            res[i] = (None, None)
+                            meta[i] = {"src": "missing", "mass": float(mass[j])}
             if log:
                 log(f"judge {kind}: {min(s + self.bs, len(order))}/{len(order)}")
+        self.meta = meta
         return res

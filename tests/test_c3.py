@@ -127,9 +127,7 @@ def test_session_manifest():
     assert SEL["sessions"][5]["role"] == "agreement"
     assert SEL["sessions"][1]["fallbacks"] == []                           # owner policy: no mirror by default
     assert len(C.build_agreement(SEL, 28)) == 11
-    km = yaml.safe_load((ROOT / "kaggle-run.yml").read_text())
-    assert km["sessions"] == 5 and km["budget_hours"] == 9 and km["secrets"] == ["HF_TOKEN"]
-    assert "STAGE=c3_select" in km["run"] and "{session}" in km["run"]
+    # kaggle-run.yml now points at c3-r1b (c3_grid): checked in tests/test_c3b.py
 
 
 # ---------------------------------------------------------------- access

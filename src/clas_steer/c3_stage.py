@@ -32,6 +32,7 @@ import yaml
 from . import langs as L
 from .access import GatedAccessDenied, banner, candidates, resolve_model, scrub_token, write_access
 from .harness import Ledger, SessionTerminated, hard_stop_from_env, install_term_handler, write_partial
+from .judge import parse_counts
 from .metrics import bootstrap_items, ci, harmonic, kendall_tau, question_counts, weighted_kappa
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -198,9 +199,37 @@ def build_agreement(cfg: dict, n_layers: int) -> list:
     return arms
 
 
+def build_grid_session(cfg: dict, sess: dict) -> list:
+    """c3-r1b 'grid' role (no in-session pinning): none + explicit DiffMean points (layer ints x ratios, plus
+    `extra_points`), each with an optional probe-gate twin `gate_m<m>_l<L>_r<r>` (same layer/alpha x m), plus
+    anchors = c3-r1 points re-run in every session so that rows of different sessions can be compared
+    (greedy decoding is deterministic; the pin writer refuses to merge sessions whose anchor moved)."""
+    g = sess["grid"]
+    pts = [(int(l), float(r)) for l in g.get("layers", []) for r in g.get("ratios", [])]
+    pts += [(int(l), float(r)) for l, r in g.get("extra_points", [])]
+    anchors = [(int(l), float(r)) for l, r in sess.get("anchors", [])]
+    gm = sess.get("gate_twins")             # e.g. {mult: 1.0, floor: 0.1}; None = no twins
+    arms = [C3Arm("none", "none")]
+    seen = set()
+    for (l, r), role in [(x, "anchor") for x in anchors] + [(x, "grid") for x in pts]:
+        if (l, r) in seen:
+            continue
+        seen.add((l, r))
+        arms.append(dm_arm(f"dm_l{l}_r{_f(r)}", l, ratio=r, role=role, family="grid"))
+        if gm:
+            m = float(gm.get("mult", 1.0))
+            arms.append(dm_arm(f"gate_m{_f(m)}_l{l}_r{_f(r)}", l, ratio=r * m, gate=True,
+                               gate_floor=float(gm.get("floor", 0.1)), role="gate_twin" if role == "grid" else "anchor",
+                               family="gate_twin"))
+    _unique(arms)
+    return arms
+
+
 def check_pins(pin: dict, key: str):
-    need = ["layer_frac", "ratio", "lape_rate"]
+    need = ["ratio", "lape_rate"]
     miss = [k for k in need if pin.get(k) is None]
+    if pin.get("layer") is None and pin.get("layer_frac") is None:
+        miss.insert(0, "layer")
     prop = pin.get("proposed")
     if prop is None:
         miss.append("proposed")
@@ -212,7 +241,7 @@ def check_pins(pin: dict, key: str):
 def build_report(cfg: dict, pin: dict, n_layers: int, only=None) -> list:
     """Arms of the held-out report from the pinned c3-r1 selection. proposed = {gate_mult: float|null,
     orth: bool, heads: bool, cgate: bool}; with >= 2 components each `proposed_no_<c>` ablation is added."""
-    l = grid_layers(n_layers, [pin["layer_frac"]])[0]
+    l = int(pin["layer"]) if pin.get("layer") is not None else grid_layers(n_layers, [pin["layer_frac"]])[0]
     r = float(pin["ratio"])
     arms = [C3Arm("none", "none", role="report"), C3Arm("prompt_ref", "prompt", role="report"),
             dm_arm("dm_best", l, ratio=r, role="report"),
@@ -262,11 +291,13 @@ def pick_base(rows: list, grid_names: set) -> dict:
     return max(cand, key=lambda r: (r["lss"], r["lfs"], r["or"]))
 
 
-def edge_flags(base: C3Arm, grid: list) -> list:
+def edge_flags(base: C3Arm, grid: list, floor_layer: int = 2) -> list:
+    """Edges of the tried grid. Layer <= floor_layer (2) is the design floor, not an edge: layers 0-1 sit next to
+    the embeddings and are never steered."""
     ls = sorted({a.layer for a in grid})
     rs = sorted({a.ratio for a in grid})
     f = []
-    if base.layer == ls[0]: f.append("lowest_layer")
+    if base.layer == ls[0] and base.layer > floor_layer: f.append("lowest_layer")
     if base.layer == ls[-1]: f.append("highest_layer")
     if base.ratio == rs[0]: f.append("smallest_ratio")
     if base.ratio == rs[-1]: f.append("largest_ratio")
@@ -449,28 +480,50 @@ def score_arms(cfg, models, names, jkey, jspec, jpath, gens: Path, scores: Path,
             it["lfs"] = float(it["lid"] == it["tgt"])
     model, tok = models.judge_model(jpath, jspec.get("quant", "4bit"))
     judge = Judge(model, tok, mode=jspec.get("mode", "logit"), batch_size=int(jspec.get("batch", 4)),
-                  cot_tokens=int(jspec.get("cot_tokens", 256)))
+                  cot_tokens=int(jspec.get("cot_tokens", 512)))
     flat, back = [], []
     for n, d in data.items():
         for i, it in enumerate(d["items"]):
             flat.append({"src_name": L.get(it["src"]).name, "tgt_name": L.get(it["tgt"]).name,
                          "question": it["question"], "response": it["output"]})
             back.append((n, i))
+    parse_rows = []
     for kind in ("or", "lq"):
         res = judge.score(flat, kind)
-        for (n, i), (am, ex) in zip(back, res):
+        for (n, i), (am, ex), m in zip(back, res, judge.meta):
             it = data[n]["items"][i]
             it[kind + "_raw"] = am
-            it[kind] = 0.0 if am is None else am / 2.0
-            it[kind + "_exp"] = ex / 2.0
+            it[kind] = None if am is None else am / 2.0          # missing stays missing (never scored 0)
+            it[kind + "_exp"] = None if ex is None else ex / 2.0
+            it[kind + "_src"] = m["src"]
+            it[kind + "_mass"] = m.get("mass")
+        for n in todo:
+            pc = parse_counts([{"src": x[kind + "_src"], "mass": x[kind + "_mass"]} for x in data[n]["items"]])
+            parse_rows.append({"judge": jkey, "arm": n, "criterion": kind, **pc})
     del judge, model, tok
+    _append_parse(scores / f"parse_{jkey}.json", parse_rows)
     sdir.mkdir(parents=True, exist_ok=True)
-    keep = ("track", "src", "tgt", "qidx", "lid", "lfs", "or", "lq", "or_exp", "lq_exp", "or_raw", "lq_raw")
+    keep = ("track", "src", "tgt", "qidx", "lid", "lfs", "or", "lq", "or_exp", "lq_exp", "or_raw", "lq_raw",
+            "or_src", "lq_src", "or_mass", "lq_mass")
     for n, d in data.items():
         (sdir / f"{n}.json").write_text(json.dumps(
             {"name": n, "judge": jkey, "judge_model": jspec["id"], "judge_mode": jspec.get("mode", "logit"),
              "items": [{k: it.get(k) for k in keep} for it in d["items"]]}, ensure_ascii=False), encoding="utf-8")
     log(f"judged [{jkey}] {len(todo)} arms ({len(flat)} items)")
+
+
+def _append_parse(path: Path, rows: list):
+    old = json.loads(path.read_text()) if path.exists() else []
+    keyf = lambda r: (r["judge"], r["arm"], r["criterion"])  # noqa: E731
+    new = {keyf(r): r for r in old}
+    new.update({keyf(r): r for r in rows})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(list(new.values()), indent=0))
+
+
+def rated(it: list) -> list:
+    """Items with both judge ratings present (CoT ratings can be missing; logit ratings never are)."""
+    return [x for x in it if x.get("or") is not None and x.get("lq") is not None]
 
 
 @torch.no_grad()
@@ -516,8 +569,16 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         raise SmokeError(f"fastText LID unavailable: {type(e).__name__}: {e}")
     if not all(len(qs[c]) >= 70 for c in qs):
         raise SmokeError("CLaS-Bench validation: fewer than 70 questions for some language")
-    plan = item_plan(load_pairs(cfg.get("pairs_file"))["selection"], (0, 1))[:8]
+    pf = load_pairs(cfg.get("pairs_file"))
+    plan = item_plan(pf["selection"], (0, 3))[:8]
     items = make_items(plan, qs)
+    T = int(cfg["max_new_tokens"])
+    bs = int(cfg.get("batch_size", 32))
+    # one REAL micro-batch at the REAL generation length (hardening brief rule 1): report sessions use their own
+    # held-out pairs, selection sessions the selection pairs
+    big_plan = (item_plan(pf["report"], pf["report_questions"], per_pair=1, rotate=True) if cfg.get("_role") == "report"
+                else item_plan(pf["selection"], pf["selection_questions"]))[:bs]
+    big = make_items(big_plan, qs)
     try:
         model, tok = models.gen()
     except Exception as e:  # noqa: BLE001
@@ -541,6 +602,8 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
     plain = generate(model, tok, items, None, max_new_tokens=16, batch_size=8)
     if sum(bool(o.strip()) for o in plain) < 6:
         raise SmokeError(f"plain generation produced empty outputs: {plain}")
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
     codes = [c for c in ("en", "fr", "de") if c in flores]
     st = collect_stats(model, tok, {c: flores[c] for c in codes}, probe_layers=[], n_sent=16, max_len=32,
                        batch_size=8, log=lambda *a: None)
@@ -556,6 +619,26 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         sc.detach()
     if sc.calls == 0 or steered == generate(model, tok, si, None, max_new_tokens=16, batch_size=8):
         raise SmokeError(f"DiffMean hook did not change anything (calls={sc.calls})")
+    # real batch x real length, probe-gated + content-orthogonal path (the c3-r1b/c3-r2 arms) -> outputs the judges score
+    st_g = collect_stats(model, tok, {c: flores[c] for c in codes}, probe_layers=[mid], n_sent=32,
+                         max_len=int(cfg.get("max_len", 64)), batch_size=int(cfg.get("collect_batch", 16)),
+                         log=lambda *a: None)
+    big_s = [dict(it, src=it["src"] if it["src"] in codes else "en", tgt="fr" if it["src"] != "fr" else "de") for it in big]
+    gc_ = SteeringController(st_g, SteerConfig(layers=[mid], alpha=0.5 * float(st_g.layer_norm(mid)), gate=True,
+                                               gate_floor=0.1, orth_k=4), record_trace=True)
+    gc_.attach(model)
+    t_big = time.time()
+    try:
+        big_out = generate(model, tok, big_s, gc_, max_new_tokens=T, batch_size=bs)
+    finally:
+        gc_.detach()
+    rep["real_batch"] = {"n": len(big_s), "batch_size": bs, "max_new_tokens": T, "seconds": round(time.time() - t_big, 1),
+                         "gate_calls": gc_.calls, "trace_steps": len(getattr(gc_, "trace", [])),
+                         "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
+                         "empty": sum(not o.strip() for o in big_out)}
+    if gc_.calls == 0 or rep["real_batch"]["empty"] > len(big_s) // 2:
+        raise SmokeError(f"gated real-batch generation failed: {rep['real_batch']}")
+    log(f"SMOKE: real batch OK {rep['real_batch']}")
     try:
         _ = get_layers(model)[0].mlp.act_fn
         ls = collect_lape(model, tok, {c: flores[c][:8] for c in codes}, n_sent=8, max_len=32, batch_size=8,
@@ -569,6 +652,8 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         raise SmokeError(f"LAPE hooks failed: {type(e).__name__}: {e}")
     log(f"SMOKE: core hooks OK (n_layers={n_layers}, median norm L{mid}={alpha:.2f}, LAPE ok)")
     try:   # exploratory rows: manual dual-stream loop + head scale + conflict gate
+        if not cfg.get("exploratory", True) or not cfg.get("heads"):
+            raise SmokeError("exploratory rows not planned in this round (skipped on purpose)")
         arm0 = DArm(name="smoke", family="smoke", alpha=0.0)
         mine = generate_decision(model, tok, items, None, arm0, max_new_tokens=8, batch_size=8)
         ref = generate(model, tok, items, None, max_new_tokens=8, batch_size=8)
@@ -598,23 +683,35 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         log(f"SMOKE: EXPLORATORY ROWS DISABLED (heads/cgate): {type(e).__name__}: {e}")
     del model, tok
     models.free()
-    # primary judge loads and scores the 8 plain outputs; secondary judges: config + tokenizer only (disk)
+    # EVERY judge of this session loads for real and scores both criteria on 8 real-length steered outputs
+    # (hardening rule 6: logit judges need >= 0.5 probability mass on '0','1','2' after the forced prefix;
+    # the CoT judge must rate >= 90% of the items, parsed or forced, none silently scored 0)
     from .judge import Judge
-    jm, jt = models.judge_model(judge_paths[primary], judges[primary].get("quant", "4bit"))
-    j = Judge(jm, jt, mode="logit", batch_size=4)
     flat = [{"src_name": L.get(it["src"]).name, "tgt_name": L.get(it["tgt"]).name, "question": it["question"],
-             "response": o} for it, o in zip(items, plain)]
-    r = j.score(flat, "or")
-    if not all(np.isfinite(e) for _, e in r):
-        raise SmokeError(f"judge {primary} returned non-finite scores")
-    rep["judge_smoke_or_mean"] = float(np.mean([e for _, e in r])) / 2
-    del j, jm, jt
-    models.free()
-    from transformers import AutoConfig, AutoTokenizer
-    for k, spec in judges.items():
-        if k != primary:
-            AutoConfig.from_pretrained(spec["id"])
-            AutoTokenizer.from_pretrained(spec["id"])
+             "response": o} for it, o in zip(big_s[:8], big_out[:8])]
+    rep["judges"] = {}
+    for k in judge_paths:
+        spec = judges[k]
+        jm, jt = models.judge_model(judge_paths[k], spec.get("quant", "4bit"))
+        j = Judge(jm, jt, mode=spec.get("mode", "logit"), batch_size=int(spec.get("batch", 4)),
+                  cot_tokens=int(spec.get("cot_tokens", 512)))
+        jr = {}
+        for crit in ("or", "lq"):
+            r = j.score(flat, crit)
+            pc = parse_counts(j.meta)
+            vals = [e for _, e in r if e is not None]
+            if any(not np.isfinite(e) for e in vals):
+                raise SmokeError(f"judge {k} returned non-finite scores")
+            if spec.get("mode", "logit") == "logit" and (pc["mean_digit_mass"] or 0) < 0.5:
+                raise SmokeError(f"judge {k} {crit}: probability mass on valid ratings {pc['mean_digit_mass']} < 0.5")
+            if pc["rated_rate"] < 0.9:
+                raise SmokeError(f"judge {k} {crit}: only {pc['rated_rate']:.2f} of the items rated {pc}")
+            jr[crit] = {"mean": float(np.mean(vals)) / 2 if vals else None, **pc}
+        rep["judges"][k] = jr
+        log(f"SMOKE: judge {k} OK {jr}")
+        del j, jm, jt
+        models.free()
+    rep["judge_smoke_or_mean"] = rep["judges"][primary]["or"]["mean"]
     log(f"SMOKE: OK {rep}")
     return rep
 
@@ -645,8 +742,11 @@ def _meta_cols(meta) -> dict:
 def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None, meta=None) -> tuple:
     rows, boots, items_by = [], {}, {}
     for a in arms:
-        it = load_arm_scores(sdir, a.name)
-        if it is None:
+        it_all = load_arm_scores(sdir, a.name)
+        if it_all is None:
+            continue
+        it = rated(it_all)
+        if not it:
             continue
         items_by[a.name] = it
         v = {k: np.array([x[k] for x in it], dtype=float) for k in ("lfs", "or", "lq")}
@@ -674,6 +774,7 @@ def arm_rows(arms, sdir: Path, gens: Path, counts, qpos_of, base_name=None, meta
                 tr[tk] = row[f"lss_{tk}"]
         row["lss_track_mean"] = float(np.mean(list(tr.values()))) if tr else ""
         row["n_items"] = len(it)
+        row["n_missing_rating"] = len(it_all) - len(it)
         row["gen_seconds"] = round(secs, 1) if isinstance(secs, (int, float)) else ""
         rows.append(row)
     if base_name and base_name in boots:
@@ -719,6 +820,25 @@ def family_table(rows: list, boots: dict, base_name: str, meta=None) -> list:
     return sorted(out, key=lambda r: -r["gain"])
 
 
+def twin_table(rows: list, boots: dict, meta=None) -> list:
+    """c3-r1b grid sessions: each probe-gate twin vs its own constant-alpha DiffMean point (same session, same items):
+    paired question-bootstrap CI of the LSS difference."""
+    by = {r["arm"]: r for r in rows}
+    out = []
+    for r in rows:
+        if r["family"] != "gate_twin" and not r["arm"].startswith("gate_m"):
+            continue
+        base = "dm_" + r["arm"].split("_", 2)[2]             # gate_m1_l4_r0.5 -> dm_l4_r0.5
+        if base not in by or r["arm"] not in boots:
+            continue
+        d = boots[r["arm"]] - boots[base]
+        lo, hi = ci(d)
+        out.append({**_meta_cols(meta), "twin": r["arm"], "base": base, "layer": by[base]["layer"], "ratio": by[base]["ratio"],
+                    "lss_base": by[base]["lss"], "lss_twin": r["lss"], "delta": r["lss"] - by[base]["lss"],
+                    "d_lo": lo, "d_hi": hi, "ci_excludes_0": bool(lo > 0 or hi < 0)})
+    return out
+
+
 def judge_agreement(arms, scores: Path, judge_keys: list) -> list:
     out = []
     for i, a in enumerate(judge_keys):
@@ -726,10 +846,10 @@ def judge_agreement(arms, scores: Path, judge_keys: list) -> list:
             la, lb, ia = [], [], {"or": ([], []), "lq": ([], [])}
             for arm in arms:
                 xa, xb = load_arm_scores(scores / a, arm.name), load_arm_scores(scores / b, arm.name)
-                if xa is None or xb is None:
+                if xa is None or xb is None or not rated(xa) or not rated(xb):
                     continue
                 f = lambda it: harmonic(*[float(np.mean([x[k] for x in it])) for k in ("lfs", "or", "lq")])  # noqa: E731
-                la.append(f(xa)); lb.append(f(xb))
+                la.append(f(rated(xa))); lb.append(f(rated(xb)))
                 for k in ("or", "lq"):
                     for p, q in zip(xa, xb):
                         if p.get(k + "_raw") is not None and q.get(k + "_raw") is not None:
@@ -839,7 +959,8 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
 
     import random
     random.seed(0); np.random.seed(0); torch.manual_seed(0)   # greedy decoding; seeds only touch probes/heads/random dirs
-    cfg["heads"] = cfg.get("heads") or cfg["components"]["heads"]
+    cfg["heads"] = cfg.get("heads") or (cfg.get("components") or {}).get("heads")
+    cfg["_role"] = role
     judges = cfg["judges"]
     jorder = list(sess.get("judges") or [cfg["primary_judge"]] + list(cfg.get("secondary_judges", [])))
     primary = jorder[0]
@@ -911,7 +1032,7 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         while True:
             try:
                 ok, smoke = ledger.run("smoke", "access+hooks+judge",
-                                       lambda: smoke_gate(cfg, models, qs, flores, judges, {primary: jpath(primary)},
+                                       lambda: smoke_gate(cfg, models, qs, flores, judges, {k: jpath(k) for k in jorder},
                                                           primary, get_lid, work))
                 break
             except GenLoadError as e:   # e.g. an architecture the pinned transformers cannot load: next fallback
@@ -929,6 +1050,10 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
     meta = {"model_used": cfg["model_used"], "fallback": bool(cfg.get("_fallback"))}
     save_summary(smoke=smoke, status="smoke_ok")
     checkpoint()
+    zd = os.environ.get("CLAS_ZIP_DIR")
+    if zd and not (Path(zd) / f"{stage}_s{session}_partial.zip").exists():
+        raise SmokeError("partial results zip was not written after the smoke gate")
+    log(f"SMOKE PASS: {cfg['model_used']} (access, hooks, real batch, every judge, partial zip)")
     if os.environ.get("C3_SMOKE_ONLY") == "1":
         models.free()
         save_summary(status="SMOKE_ONLY_DONE")
@@ -942,8 +1067,10 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         probe_layers = grid_layers(n_layers, cfg["grid"]["layer_fracs"])
     elif role == "agreement":
         probe_layers = grid_layers(n_layers, [cfg["agreement"]["layer_frac"]])
+    elif role == "grid":
+        probe_layers = sorted({a.layer for a in build_grid_session(cfg, sess) if a.kind == "dm"})
     else:
-        probe_layers = grid_layers(n_layers, [pin["layer_frac"]])
+        probe_layers = [int(pin["layer"])] if pin.get("layer") is not None else grid_layers(n_layers, [pin["layer_frac"]])
     cfg["_trace_layer"] = probe_layers[len(probe_layers) // 2]
     stp, lp = work / "cache" / "stats.pt", work / "cache" / "lape_stats.pt"
     stp.parent.mkdir(parents=True, exist_ok=True)
@@ -966,7 +1093,7 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
             raise SessionTerminated("no time for stats")
     stats = LangStats.load(stp)
     norms = stats.norm_stats["median"]
-    if not lp.exists():
+    if not lp.exists() and role != "grid":          # grid sessions have no LAPE arm
         if not ledger.run("lape_stats", "LAPE neuron stats", do_lape)[0]:
             raise SessionTerminated("no time for LAPE stats")
     vec = {"codes": stats.codes, "lang_mean": stats.lang_mean.half(), "probes": stats.probes, "meta": stats.meta,
@@ -1028,11 +1155,19 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
             write_csv(out / f"per_target_{jk}.csv", per_target(items_by, meta))
             if role == "select" and base in boots:
                 write_csv(out / f"components_{jk}.csv", family_table(rows, boots, base, meta))
+            if role == "grid":
+                write_csv(out / f"twins_{jk}.csv", twin_table(rows, boots, meta))
             res[jk] = {"n_scored": len(rows), "top3": sorted(((r["lss"], r["arm"]) for r in rows), reverse=True)[:3]}
             if jk == primary:
                 write_csv(out / "f1_curve.csv", [{k: r[k] for k in ("model_used", "fallback", "arm", "layer", "ratio", "alpha", "lfs", "or", "lq", "lss")}
                                                  for r in rows if r["role"] in ("grid", "anchor")])
         write_csv(out / "judge_agreement.csv", judge_agreement(arms, scores, [j for j in jorder if (scores / j).exists()]))
+        pr = []
+        for jk in jorder:
+            pp = scores / f"parse_{jk}.json"
+            if pp.exists():
+                pr += json.loads(pp.read_text())
+        write_csv(out / "judge_parse.csv", pr)
         tr = []
         for a in arms:
             g = gens / f"{a.name}.json"
@@ -1051,6 +1186,8 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         armsA = rs(build_select_A(cfg, n_layers, sess.get("anchor")))
     elif role == "agreement":
         armsA = rs(build_agreement(cfg, n_layers))
+    elif role == "grid":
+        armsA = rs(build_grid_session(cfg, sess))
     else:
         armsA = rs(build_report(cfg, pin, n_layers, only=sess.get("only_arms")))
         state["base"] = "dm_best"
@@ -1133,7 +1270,7 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
         for r in csv.DictReader(open(p, encoding="utf-8")):
             rows_out.append([f"c3-{stage}-s{session}", time.strftime("%Y-%m-%d"), sha, "c3", r["arm"], "-",
                              f"{'q30-69 report' if role == 'report' else 'q0-29 select'} ({n_items} items)", f"s{session}",
-                             "lss_proxy", r["lss"], "",
+                             f"lss_{jk}", r["lss"], "",
                              f"lfs={r['lfs']} or={r['or']} lq={r['lq']} judge={jk} model={cfg['model_used']}"
                              f"{' FALLBACK' if summary.get('fallback') else ''} T={T}", ""])
     import csv

@@ -1,10 +1,14 @@
-# Kaggle/local runtime for clas_steer (torch comes preinstalled on Kaggle; install it yourself locally)
+# Kaggle/local runtime for clas_steer (torch comes preinstalled on Kaggle; install it yourself locally).
+# Hardening brief 2026-12-04: exact pins for what c3-r1 (4217dd7, 5 sessions exit 0) installed over the Kaggle image
+# (pip log: huggingface-hub 0.36.2; transformers resolved to the last 4.x = 4.57.6 under ">=4.51,<5"). Never -U.
+# accelerate / bitsandbytes / numpy / pandas / pyarrow / pyyaml: kept at the Kaggle image versions (as in c3-r1, where
+# the >= constraints were already satisfied, so nothing was installed); pip_freeze.txt in every zip records them.
+transformers==4.57.6
+huggingface_hub==0.36.2
+accelerate>=0.33
+bitsandbytes>=0.43; platform_system == "Linux"
 numpy
 pandas
 pyarrow
 pyyaml
-huggingface_hub>=0.23
-transformers>=4.51,<5          # Qwen3 judge (C3) needs 4.51; Cohere2 (tiny-aya) is older
-accelerate>=0.33
-bitsandbytes>=0.43; platform_system == "Linux"
 pytest
