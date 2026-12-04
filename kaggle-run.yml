@@ -5,7 +5,7 @@
 #   s3 Qwen2.5-7B (dev, transfer) | s4 Mistral-7B-Instruct-v0.3 (ungated family, transfer) | s5 judge agreement (3 judges)
 # c3-r2 (later): run: "STAGE=c3_report bash run_kaggle.sh {session}" after the pins in configs/c3_report.yaml are filled.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 5
+sessions: [2]            # rerun of c3-r1 session 2 only: real tiny-aya-global (licence accepted 2026-12-04)
 accelerator: gpu         # 2 x Tesla T4
 internet: true           # clone, pip, model/dataset downloads
 budget_hours: 9          # hard limit 9.5 h; HARD_STOP at 7.75 h (run_kaggle.sh); planned work <= ~7 h
