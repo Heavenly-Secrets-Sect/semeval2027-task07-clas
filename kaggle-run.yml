@@ -9,7 +9,7 @@
 # Other C3 stages: c3-r1-s2 (tiny-aya selection) = STAGE=c3_select session 2 at the c3-r1 commit;
 # c3-r2 = "STAGE=c3_report bash run_kaggle.sh {session}" once `python -m clas_steer.pins` has written the pins.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 8
+sessions: [8]            # c3-r1c: tiny-aya-global selection only (sessions 1-7 run as c3-r1b)
 accelerator: gpu         # 2 x Tesla T4
 internet: true           # clone, pip, model/dataset downloads
 budget_hours: 11.5       # bot max; Kaggle limit 12 h (a started session runs to the cap even at 0 quota); HARD_STOP 10.25 h; planned <= ~5 h
