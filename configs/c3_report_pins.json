@@ -1,0 +1,225 @@
+{
+ "pins": {
+  "llama": {
+   "layer": 6,
+   "ratio": 0.375,
+   "lape_rate": 8,
+   "proposed": {
+    "gate_mult": 1.0,
+    "orth": false,
+    "heads": false,
+    "cgate": false
+   }
+  },
+  "qwen": {
+   "layer": 8,
+   "ratio": 0.375,
+   "lape_rate": 8,
+   "proposed": {
+    "gate_mult": 1.0,
+    "orth": false,
+    "heads": false,
+    "cgate": false
+   }
+  },
+  "mistral": {
+   "layer": 6,
+   "ratio": 0.5,
+   "lape_rate": 3,
+   "proposed": {
+    "gate_mult": 1.0,
+    "orth": false,
+    "heads": false,
+    "cgate": false
+   }
+  },
+  "aya": {
+   "layer": 7,
+   "ratio": 0.5,
+   "lape_rate": 8,
+   "proposed": {
+    "gate_mult": 1.0,
+    "orth": false,
+    "heads": false,
+    "cgate": false
+   }
+  }
+ },
+ "provenance": {
+  "llama": {
+   "dm_best": "dm_l6_r0.375",
+   "lss_proxy_q0_29": 0.9206,
+   "from": "c3-r1b s2",
+   "r1_base": "dm_l6_r0.5",
+   "n_points": 38,
+   "anchors": [
+    {
+     "session": 1,
+     "arm": "dm_l6_r0.5",
+     "r1": 0.8893,
+     "r1b": 0.8893,
+     "diff": 0.0
+    },
+    {
+     "session": 2,
+     "arm": "dm_l6_r0.5",
+     "r1": 0.8893,
+     "r1b": 0.8893,
+     "diff": 0.0
+    }
+   ],
+   "gate_twin_at_base": {
+    "session": 2,
+    "twin": "gate_m1_l6_r0.375",
+    "delta": 0.0004,
+    "ci": [
+     -0.0141,
+     0.0177
+    ]
+   },
+   "best_lape": "lape_r8",
+   "n_layers": 32
+  },
+  "qwen": {
+   "dm_best": "dm_l8_r0.375",
+   "lss_proxy_q0_29": 0.7907,
+   "from": "c3-r1b s6",
+   "r1_base": "dm_l8_r0.5",
+   "n_points": 36,
+   "anchors": [
+    {
+     "session": 5,
+     "arm": "dm_l8_r0.5",
+     "r1": 0.7862,
+     "r1b": 0.7862,
+     "diff": 0.0
+    },
+    {
+     "session": 6,
+     "arm": "dm_l8_r0.5",
+     "r1": 0.7862,
+     "r1b": 0.7862,
+     "diff": 0.0
+    }
+   ],
+   "gate_twin_at_base": {
+    "session": 6,
+    "twin": "gate_m1_l8_r0.375",
+    "delta": -0.0008,
+    "ci": [
+     -0.0189,
+     0.0163
+    ]
+   },
+   "best_lape": "lape_r8",
+   "n_layers": 28
+  },
+  "mistral": {
+   "dm_best": "dm_l6_r0.5",
+   "lss_proxy_q0_29": 0.7022,
+   "from": "c3-r1 s4",
+   "r1_base": "dm_l6_r0.5",
+   "n_points": 38,
+   "anchors": [
+    {
+     "session": 3,
+     "arm": "dm_l6_r0.5",
+     "r1": 0.7022,
+     "r1b": 0.7022,
+     "diff": 0.0
+    },
+    {
+     "session": 4,
+     "arm": "dm_l6_r0.5",
+     "r1": 0.7022,
+     "r1b": 0.7022,
+     "diff": 0.0
+    }
+   ],
+   "gate_twin_at_base": {
+    "session": 4,
+    "twin": "gate_m1_l6_r0.5",
+    "delta": 0.0115,
+    "ci": [
+     -0.0133,
+     0.0336
+    ]
+   },
+   "best_lape": "lape_r3",
+   "n_layers": 32
+  },
+  "aya": {
+   "dm_best": "dm_l7_r0.5",
+   "lss_proxy_q0_29": 0.9484,
+   "from": "c3-r1 s8",
+   "r1_base": "dm_l7_r0.5",
+   "n_points": 36,
+   "anchors": [],
+   "gate_twin_at_base": null,
+   "best_lape": "lape_r8",
+   "n_layers": 36
+  }
+ },
+ "errors": {},
+ "ignored": [
+  {
+   "path": "runs_inbox/semeval2027-task07-clas/c3-r1/s2-v1/c3_select_s2.zip",
+   "model_used": "Qwen/Qwen2.5-3B-Instruct",
+   "fallback": true,
+   "role": "select"
+  },
+  {
+   "path": "runs_inbox/semeval2027-task07-clas/c3-r1/s5-v2/c3_select_s5.zip",
+   "model_used": "Qwen/Qwen2.5-7B-Instruct",
+   "fallback": false,
+   "role": "agreement"
+  },
+  {
+   "path": "runs_inbox/semeval2027-task07-clas/c3-r1b/s7-v2/c3_grid_s7.zip",
+   "model_used": "Qwen/Qwen2.5-7B-Instruct",
+   "fallback": false,
+   "role": "agreement"
+  }
+ ],
+ "proposed": {
+  "gate_mult": 1.0,
+  "orth": false,
+  "heads": false,
+  "cgate": false
+ },
+ "proposed_reasons": {
+  "gate_m1": {
+   "ci_lo": {
+    "llama": 0.0094,
+    "aya": -0.0115
+   },
+   "gain": {
+    "llama": 0.025,
+    "aya": 0.0011
+   },
+   "kept": true
+  },
+  "gate_m1.5": {
+   "ci_lo": {
+    "llama": -0.1827,
+    "aya": -0.0204
+   },
+   "gain": {
+    "llama": -0.1548,
+    "aya": -0.0009
+   },
+   "kept": false
+  },
+  "orth_k8": {
+   "ci_lo": {
+    "llama": -0.0094,
+    "aya": -0.0164
+   },
+   "gain": {
+    "llama": 0.0048,
+    "aya": -0.0045
+   },
+   "kept": false
+  }
+ }
+}
