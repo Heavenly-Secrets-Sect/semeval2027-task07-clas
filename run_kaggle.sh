@@ -10,7 +10,8 @@ export SESSION_T0
 # STAGE=c1_baseline_proxy  C1: DiffMean/LAPE sweep + gated/orthogonal variants + proxy scoring (hours)
 # STAGE=c2_night           C2: Fox-style decision-step steering ablation; session 1 = base+heads+steps, 2 = base+gate+all3
 # STAGE=c3_select          C3 r1: s1 Llama-3.1-8B, s2 tiny-aya-global, s3 Qwen2.5-7B, s4 Mistral-7B selection; s5 judge agreement
-# STAGE=c3_report          C3 r2: held-out report of the pinned configs (refuses to start while a pin is null)
+# STAGE=c3_report          C3 r2: held-out report of the pinned configs (refuses to start while a pin is null);
+#                          s1 Llama, s2 tiny-aya, s3 Qwen-7B, s4 Mistral-7B, s5 Llama noise rerun {none, dm_best, proposed}
 # STAGE=c3_grid            C3 r1b: low-layer DiffMean grid + gate twins (s1-s6), fixed explanation-judge re-score (s7)
 # Env: BUDGET_HOURS (default 11.5 = kaggle-run.yml budget_hours; the bot's hard limit is budget + 0.5 h),
 #      C3_SMOKE_ONLY=1 (c3-r0: access/hook/judge gate only), ALLOW_LLAMA_MIRROR=1 (owner policy: OFF by default;
@@ -81,29 +82,32 @@ case "$STAGE" in
       tail -n 40 "$PIPLOG" >&2
       echo "pip install of requirements.txt failed" >&2; exit 5
     fi
-    # fasttext has no wheel for every Python version: try it separately and keep the log either way
-    # (the stage's smoke gate FAILS if fastText LID cannot load: it is needed for every score)
-    pip install -q fasttext-wheel >>"$PIPLOG" 2>&1 || pip install -q fasttext >>"$PIPLOG" 2>&1 \
-      || echo "WARN: fasttext could not be installed (see pip_install.log)" >&2
+    # fasttext: exactly what c3-r1b ran (fasttext 0.9.3; fasttext-wheel never builds on this image). The stage's smoke
+    # gate FAILS if fastText LID cannot load (it is needed for every score)
+    pip install -q fasttext==0.9.3 >>"$PIPLOG" 2>&1 || pip install -q fasttext-wheel >>"$PIPLOG" 2>&1 \
+      || echo "WARN: fasttext could not be installed (see pip_install.log); the smoke gate will stop the session" >&2
     pip freeze > "$ZIPDIR/pip_freeze.txt" 2>/dev/null || true      # exact environment of this session, in the zip
-    # hardening rule 2: the pinned versions must be the ones actually importable, else stop before any download
+    # hardening rule 2: every == pin must be what is installed (importlib.metadata), else stop before any download
     if ! python - <<'PYV' 2>&1 | tee "$ZIPDIR/env.txt"; then
 import re, sys
-import torch, transformers, huggingface_hub, accelerate
+from importlib.metadata import PackageNotFoundError, version
+import torch
 want = {}
 for line in open("requirements.txt"):
     m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;#]+)", line)
     if m:
-        want[m.group(1).lower().replace("_", "-")] = m.group(2)
-have = {"transformers": transformers.__version__, "huggingface-hub": huggingface_hub.__version__,
-        "accelerate": accelerate.__version__}
-try:
-    import bitsandbytes
-    have["bitsandbytes"] = bitsandbytes.__version__
-except Exception as e:  # noqa: BLE001
-    have["bitsandbytes"] = f"IMPORT FAILED {type(e).__name__}"
+        want[m.group(1)] = m.group(2)
+want["fasttext"] = "0.9.3"
+have = {}
+for k in want:
+    try:
+        have[k] = version(k)
+    except PackageNotFoundError:
+        have[k] = "MISSING"
 print("torch", torch.__version__, have)
-bad = {k: (v, have.get(k)) for k, v in want.items() if k in have and have[k] != v}
+if torch.__version__ != "2.11.0+cu130":   # image-provided, not reinstalled: the in-session smoke covers every path
+    print(f"WARNING: IMAGE TORCH CHANGED: {torch.__version__} (c3-r1b ran 2.11.0+cu130)")
+bad = {k: (v, have[k]) for k, v in want.items() if have[k] != v and not (k == "bitsandbytes" and sys.platform != "linux")}
 if bad:
     print("PINNED VERSION MISMATCH (wanted, installed):", bad)
     sys.exit(1)

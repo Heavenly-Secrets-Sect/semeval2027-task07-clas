@@ -1,16 +1,16 @@
 # Kaggle/local runtime for clas_steer (torch comes preinstalled on Kaggle; install it yourself locally).
-# Hardening brief 2026-12-04: exact pins for what c3-r1 (4217dd7, 5 sessions exit 0) installed over the Kaggle image
-# (pip log: huggingface-hub 0.36.2; transformers resolved to the last 4.x = 4.57.6 under ">=4.51,<5"). Never -U.
-# accelerate / bitsandbytes: NO pip freeze exists in any c3-r1 zip (only pip_install.log, -q), so the exact versions c3-r1
-# used are unknown. Pinned to the latest releases before the c3-r1 launch (2026-12-03): accelerate 1.16.0 (2026-11-16),
-# bitsandbytes 0.50.2 (2026-08-27; what pip installs when the image lacks it). The in-session smoke covers both (fp16
-# generator with device_map, 4-bit judges); run_kaggle.sh asserts every == pin after install; pip_freeze.txt is zipped.
+# Pinned 2026-12-05 to EXACTLY what c3-r1b s1-s7 and c3-r1c s8 ran (8/8 exit 0; out/pip_freeze.txt of every zip agrees):
+# Kaggle image torch 2.11.0+cu130 (not reinstalled; run_kaggle.sh warns loudly if the image changed it) plus the
+# versions below. Never -U. run_kaggle.sh asserts every == pin against importlib.metadata after install.
 transformers==4.57.6
+tokenizers==0.22.2
+safetensors==0.8.0
 huggingface_hub==0.36.2
 accelerate==1.16.0
 bitsandbytes==0.50.2; platform_system == "Linux"
-numpy
-pandas
-pyarrow
-pyyaml
-pytest
+numpy==2.1.3
+pandas==2.3.3
+pyarrow==23.0.1
+PyYAML==6.0.3
+pytest==8.4.2
+# fasttext==0.9.3 is installed separately by run_kaggle.sh (fasttext-wheel fails to build on the image; c3-r1b log)

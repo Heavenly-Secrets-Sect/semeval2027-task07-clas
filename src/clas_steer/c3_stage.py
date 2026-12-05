@@ -306,13 +306,29 @@ def edge_flags(base: C3Arm, grid: list, floor_layer: int = 2) -> list:
 
 def build_priors(cfg: dict, T: int) -> dict:
     p = dict(cfg["priors"])
-    g = float(p["gen_hf_per_item_96"]) * T / 96.0
+    g = float(p["gen_hf_per_item_96"]) * T / 96.0 * (float(p.get("gen_long_factor", 1.0)) if T > 128 else 1.0)
     p[f"gen_hf_{T}"] = g
     p[f"gen_manual_{T}"] = g * float(p.get("manual_factor", 1.25))
     p[f"gen_cgate_{T}"] = g * float(p.get("cgate_factor", 2.2))
     p["judge_logit"] = float(p["judge_logit_per_item"]) * (1.0 if T <= 128 else float(p.get("judge_long_factor", 1.4)))
     p["judge_cot"] = float(p["judge_cot_per_item"])
     return p
+
+
+def report_estimate(cfg: dict, n_arms: int, n_items: int) -> dict:
+    """Session-hour plan of a report session from the priors (measured per-item rates of c3-r1/c3-r1b, scaled to
+    max_new_tokens): setup + generation + primary judge = PLANNED work; the secondary judges only run while the
+    deadline allows (the ledger never starts a job that crosses HARD_STOP)."""
+    T = int(cfg["max_new_tokens"])
+    p = build_priors(cfg, T)
+    n = n_arms * n_items
+    setup = sum(float(p.get(k, 0)) for k in ("download", "load", "smoke", "stats", "lape_stats")) + float(p["download"])  # + judge download
+    gen = n * p[f"gen_hf_{T}"]
+    j1 = n * p["judge_logit"] + float(p["load"])
+    j2 = (n * p["judge_logit"] + float(p["load"]) + float(p["download"])) * len(cfg.get("secondary_judges", []))
+    h = lambda x: round(x / 3600, 2)  # noqa: E731
+    return {"arms": n_arms, "items": n, "setup_h": h(setup), "gen_h": h(gen), "judge_primary_h": h(j1),
+            "planned_h": h(setup + gen + j1), "judge_secondary_h": h(j2), "total_h": h(setup + gen + j1 + j2)}
 
 
 def gen_kind(arm: C3Arm, T: int) -> str:
@@ -519,7 +535,6 @@ def gen_arm(cfg, models, stats, lape_path, arm: C3Arm, plan, qs, flores, gens: P
 
 
 def score_arms(cfg, models, names, jkey, jspec, jpath, gens: Path, scores: Path, lid):
-    from .judge import Judge
     from .lid import predict_lang
     sdir = scores / jkey
     todo = [n for n in names if not (sdir / f"{n}.json").exists() and (gens / f"{n}.json").exists()]
@@ -532,8 +547,7 @@ def score_arms(cfg, models, names, jkey, jspec, jpath, gens: Path, scores: Path,
             it["lid"] = predict_lang(lid, it["output"], mapping, 0.9)
             it["lfs"] = float(it["lid"] == it["tgt"])
     model, tok = models.judge_model(jpath, jspec.get("quant", "4bit"))
-    judge = Judge(model, tok, mode=jspec.get("mode", "logit"), batch_size=int(jspec.get("batch", 4)),
-                  cot_tokens=int(jspec.get("cot_tokens", 512)))
+    judge = make_judge(model, tok, jspec)
     flat, back = [], []
     for n, d in data.items():
         for i, it in enumerate(d["items"]):
@@ -577,6 +591,40 @@ def _append_parse(path: Path, rows: list):
 def rated(it: list) -> list:
     """Items with both judge ratings present (CoT ratings can be missing; logit ratings never are)."""
     return [x for x in it if x.get("or") is not None and x.get("lq") is not None]
+
+
+def make_judge(model, tok, spec: dict):
+    from .judge import Judge
+    lq = spec.get("cot_tokens_lq", 1024)
+    return Judge(model, tok, mode=spec.get("mode", "logit"), batch_size=int(spec.get("batch", 4)),
+                 cot_tokens=int(spec.get("cot_tokens", 512)), cot_tokens_lq=None if lq is None else int(lq))
+
+
+def judge_smoke_sets(items: list, unsteered: list, steered: list) -> dict:
+    """Judge-smoke inputs: 'unsteered' (normal answers, the set the gate is decided on) first, then 'steered'."""
+    def flat(outs):
+        return [{"src_name": L.get(it["src"]).name, "tgt_name": L.get(it["tgt"]).name, "question": it["question"],
+                 "response": o} for it, o in zip(items, outs)]
+    return {"unsteered": flat(unsteered), "steered": flat(steered)}
+
+
+def judge_smoke_error(spec: dict, set_name: str, pc: dict):
+    """None if the judge passes its smoke on this output set, else the reason. Logit: digit mass >= 0.5 and every
+    item rated. Explanation (cot): NATURAL parse rate >= min_parse_rate on unsteered outputs (forced reads are a
+    fallback, not a parse); on the degenerate steered set forced reads count (rated_rate >= min_parse_rate)."""
+    need = float(spec.get("min_parse_rate", 0.9))
+    if spec.get("mode", "logit") == "cot":
+        if set_name == "unsteered" and pc["parse_rate"] < need:
+            return (f"natural parse rate {pc['parse_rate']:.2f} < {need} (forced {pc['forced']}, missing {pc['missing']} "
+                    f"of {pc['n']}): raise cot_tokens/cot_tokens_lq")
+        if pc["rated_rate"] < need:
+            return f"rated rate {pc['rated_rate']:.2f} < {need} ({pc})"
+        return None
+    if (pc["mean_digit_mass"] or 0) < 0.5:
+        return f"probability mass on valid ratings {pc['mean_digit_mass']} < 0.5"
+    if pc["rated_rate"] < 1.0:
+        return f"unrated items {pc}"
+    return None
 
 
 @torch.no_grad()
@@ -715,6 +763,38 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
     except Exception as e:  # noqa: BLE001
         raise SmokeError(f"LAPE hooks failed: {type(e).__name__}: {e}")
     log(f"SMOKE: core hooks OK (n_layers={n_layers}, median norm L{mid}={alpha:.2f}, LAPE ok)")
+    # EVERY arm this session will generate (report role: c3-r2), with its own hook, at the REAL max_new_tokens on 8
+    # real held-out items: the same sanity rule as gen_arm (finite hidden states, <= 50% empty outputs)
+    smoke_arms = cfg["_smoke_arms"](n_layers) if callable(cfg.get("_smoke_arms")) else []
+    rep["arms"] = {}
+    for a in smoke_arms:
+        it8 = [dict(it, prompt=f"{it['question']} Respond in {L.get(it['tgt']).name}.") if a.kind == "prompt" else it
+               for it in big_s[:8]]
+        ctrl = None
+        if a.kind == "dm":
+            ctrl = SteeringController(st_g, SteerConfig(
+                layers=[a.layer], alpha=(a.alpha if a.alpha is not None else float(a.ratio) * float(st_g.layer_norm(a.layer))),
+                mode=a.mode, orth_k=a.orth_k, gate=a.gate, gate_floor=a.gate_floor, seed=a.rand_seed))
+        elif a.kind == "lape":
+            ctrl = LapeController(select_neurons(ls, top_rate=a.lape_rate / 100.0), a.lape_strength)
+        t_a = time.time()
+        if ctrl is not None:
+            ctrl.attach(model)
+        watch = FiniteWatch(model, [a.layer])
+        try:
+            outs = generate(model, tok, it8, ctrl, max_new_tokens=T, batch_size=8)
+        except Exception as e:  # noqa: BLE001
+            raise SmokeError(f"arm {a.name} failed to generate at {T} tokens: {type(e).__name__}: {e}")
+        finally:
+            watch.close()
+            if ctrl is not None:
+                ctrl.detach()
+        ok, info = output_sanity(outs, watch.finite)
+        info.update({"seconds": round(time.time() - t_a, 1), "calls": getattr(ctrl, "calls", None) if a.kind == "dm" else None})
+        rep["arms"][a.name] = info
+        if not ok or (a.kind == "dm" and not ctrl.calls):
+            raise SmokeError(f"arm {a.name} failed its smoke at {T} tokens: {info}")
+        log(f"SMOKE: arm {a.name} OK {info}")
     try:   # exploratory rows: manual dual-stream loop + head scale + conflict gate
         if not cfg.get("exploratory", True) or not cfg.get("heads"):
             raise SmokeError("exploratory rows not planned in this round (skipped on purpose)")
@@ -745,37 +825,37 @@ def smoke_gate(cfg, models, qs, flores, judges: dict, judge_paths: dict, primary
         rep["exploratory_ok"] = False
         rep["exploratory_error"] = f"{type(e).__name__}: {e}"
         log(f"SMOKE: EXPLORATORY ROWS DISABLED (heads/cgate): {type(e).__name__}: {e}")
+    # UNSTEERED outputs at the real length for the judge smoke (c3-r1b s7 fix): the steered real batch is the
+    # session's most degenerate text (short explanations parse easily), so a judge check on it alone passed while
+    # natural LQ parses on normal answers were only 33-65%. The gate runs on these; the steered batch is checked too.
+    plain_big = generate(model, tok, big_s[:8], None, max_new_tokens=T, batch_size=8)
+    if sum(not is_empty_output(o) for o in plain_big) < 6:
+        raise SmokeError(f"unsteered real-length generation produced empty outputs: {plain_big[:3]}")
     del model, tok
     models.free()
-    # EVERY judge of this session loads for real and scores both criteria on 8 real-length steered outputs
-    # (hardening rule 6: logit judges need >= 0.5 probability mass on '0','1','2' after the forced prefix;
-    # the CoT judge must rate >= 90% of the items, parsed or forced, none silently scored 0)
-    from .judge import Judge
-    flat = [{"src_name": L.get(it["src"]).name, "tgt_name": L.get(it["tgt"]).name, "question": it["question"],
-             "response": o} for it, o in zip(big_s[:8], big_out[:8])]
+    # EVERY judge of this session loads for real and scores both criteria on 8 UNSTEERED + 8 steered real-length
+    # outputs (hardening rule 6: logit judges need >= 0.5 probability mass on '0','1','2' after the forced prefix;
+    # the explanation judge must parse >= min_parse_rate NATURALLY on the unsteered set and rate (parsed or forced)
+    # >= min_parse_rate on the steered set; nothing is ever silently scored 0)
+    sets = judge_smoke_sets(big_s[:8], plain_big, big_out[:8])
     rep["judges"] = {}
     for k in judge_paths:
         spec = judges[k]
         jm, jt = models.judge_model(judge_paths[k], spec.get("quant", "4bit"))
-        j = Judge(jm, jt, mode=spec.get("mode", "logit"), batch_size=int(spec.get("batch", 4)),
-                  cot_tokens=int(spec.get("cot_tokens", 512)))
+        j = make_judge(jm, jt, spec)
         jr = {}
-        for crit in ("or", "lq"):
-            r = j.score(flat, crit)
-            pc = parse_counts(j.meta)
-            vals = [e for _, e in r if e is not None]
-            if any(not np.isfinite(e) for e in vals):
-                raise SmokeError(f"judge {k} returned non-finite scores")
-            if spec.get("mode", "logit") == "logit" and (pc["mean_digit_mass"] or 0) < 0.5:
-                raise SmokeError(f"judge {k} {crit}: probability mass on valid ratings {pc['mean_digit_mass']} < 0.5")
-            if spec.get("mode", "logit") == "cot":      # forced reads are a fallback, not a parse: gate on natural parses
-                need = float(spec.get("min_parse_rate", 0.9))
-                if pc["parse_rate"] < need:
-                    raise SmokeError(f"judge {k} {crit}: natural parse rate {pc['parse_rate']:.2f} < {need} "
-                                     f"(forced {pc['forced']}, missing {pc['missing']} of {pc['n']})")
-            elif pc["rated_rate"] < 1.0:
-                raise SmokeError(f"judge {k} {crit}: unrated items {pc}")
-            jr[crit] = {"mean": float(np.mean(vals)) / 2 if vals else None, **pc}
+        for set_name, flat in sets.items():
+            for crit in ("or", "lq"):
+                r = j.score(flat, crit)
+                pc = parse_counts(j.meta)
+                vals = [e for _, e in r if e is not None]
+                if any(not np.isfinite(e) for e in vals):
+                    raise SmokeError(f"judge {k} returned non-finite scores")
+                err = judge_smoke_error(spec, set_name, pc)
+                if err:
+                    raise SmokeError(f"judge {k} {crit} on {set_name} outputs: {err}")
+                jr[f"{crit}_{set_name}" if set_name != "unsteered" else crit] = {
+                    "mean": float(np.mean(vals)) / 2 if vals else None, **pc}
         rep["judges"][k] = jr
         log(f"SMOKE: judge {k} OK {jr}")
         del j, jm, jt
@@ -1112,6 +1192,11 @@ def _run_body(cfg, sess, role, pin, out, work, gens, scores, ledger, checkpoint,
 
     # ---- smoke gate (c3-r0 inside every session) ------------------------------------------------
     cfg["_smoke_point"] = lambda nl: smoke_point(cfg, sess, role, pin, nl)
+    if role == "report":                # c3-r2: every arm of the session is smoked at the real length first
+        cfg["_smoke_arms"] = lambda nl: build_report(cfg, pin, nl, only=sess.get("only_arms"))
+        est = report_estimate(cfg, len(build_report(cfg, pin, 32, only=sess.get("only_arms"))), n_items)
+        log(f"PLAN (priors = measured c3-r1/c3-r1b rates): {est}")
+        save_summary(plan_estimate=est)
     sp = work / "smoke_ok.json"
     if sp.exists():
         smoke = json.loads(sp.read_text())

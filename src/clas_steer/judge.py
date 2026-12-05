@@ -76,12 +76,15 @@ class Judge:
     CoT mode (fixed 2026-12-04, c3-r1 judge.py:98 bug): an unparsed explanation is NEVER scored 0. The judge
     gets cot_tokens (512) to write; if no rating appears, the explanation is continued with the forced prefix
     '\nRating: [[' and the rating is read from the next-token distribution ("forced"); if even that has
-    < min_mass on the digits the rating is recorded as missing (None) and excluded from the means."""
+    < min_mass on the digits the rating is recorded as missing (None) and excluded from the means.
+    LQ explanations are longer (c3-r1b s7: natural LQ parse only 33-65% at 512 tokens), so LQ gets its own budget
+    cot_tokens_lq (default 1024; None = cot_tokens)."""
 
     def __init__(self, model, tok, mode: str = "logit", batch_size: int = 16, max_resp_chars: int = 1500,
-                 cot_tokens: int = 512, min_mass: float = 0.5):
+                 cot_tokens: int = 512, min_mass: float = 0.5, cot_tokens_lq: int | None = 1024):
         self.model, self.tok, self.mode = model, tok, mode
         self.bs, self.max_resp, self.cot_tokens, self.min_mass = batch_size, max_resp_chars, cot_tokens, min_mass
+        self.cot_tokens_lq = cot_tokens if cot_tokens_lq is None else cot_tokens_lq
         tok.padding_side = "left"
         self.digit_ids = [tok.encode(str(i), add_special_tokens=False)[-1] for i in (0, 1, 2)]
         self.meta: list = []
@@ -105,6 +108,9 @@ class Judge:
         return self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
                                             enable_thinking=False) + prefix
 
+    def tokens_for(self, kind: str) -> int:
+        return self.cot_tokens_lq if kind == "lq" else self.cot_tokens
+
     @torch.no_grad()
     def score(self, items: list, kind: str, log=None) -> list:
         """items: dicts(src_name,tgt_name,question,response). Returns [(argmax 0-2 | None, expected 0-2)]"""
@@ -125,7 +131,7 @@ class Judge:
             else:
                 enc = encode(self.tok, [prompts[i] for i in b], return_tensors="pt", padding=True,
                                add_special_tokens=False).to(dev)
-                gen = self.model.generate(**enc, max_new_tokens=self.cot_tokens, do_sample=False,
+                gen = self.model.generate(**enc, max_new_tokens=self.tokens_for(kind), do_sample=False,
                                           temperature=None, top_p=None, top_k=None,
                                           pad_token_id=self.tok.pad_token_id)
                 retry = []

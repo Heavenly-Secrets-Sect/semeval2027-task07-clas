@@ -43,9 +43,7 @@ def test_grid_manifest_and_arms():
     # both halves of a model cover layers 2-5 x {0.25, 0.375, 0.5, 0.75} and the intermediate ratios at L6
     pts = {(a.layer, a.ratio) for k in (1, 2) for a in C.build_grid_session(GRID, S[k]) if a.kind == "dm" and not a.gate}
     assert {(l, r) for l in (2, 3, 4, 5) for r in (0.25, 0.375, 0.5, 0.75)} <= pts and {(6, 0.375), (6, 0.75)} <= pts
-    km = yaml.safe_load((ROOT / "kaggle-run.yml").read_text())
-    assert km["sessions"] == 8 and "STAGE=c3_grid" in km["run"] and km["secrets"] == ["HF_TOKEN"]
-    assert km["budget_hours"] == 11.5
+    # kaggle-run.yml now points at c3-r2 (c3_report): checked in tests/test_c3r2.py
 
 
 def test_edge_floor_and_report_pin_layer():
@@ -220,7 +218,7 @@ def test_pins_end_to_end(tmp_path):
     # write into a copy of the report config, then the stage-level pin check accepts llama and still refuses mistral
     cfgp = tmp_path / "c3_report.yaml"
     cfgp.write_text((ROOT / "configs" / "c3_report.yaml").read_text())
-    P.write_yaml(cfgp, res["pins"])
+    P.write_yaml(cfgp, res["pins"], clear=set(res["errors"]))                # as `pins --write` does
     pins = yaml.safe_load(cfgp.read_text())["pins"]
     C.check_pins(pins["llama"], "llama")
     assert C.build_report(REP, pins["llama"], 32)[2].layer == 4

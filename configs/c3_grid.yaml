@@ -53,7 +53,7 @@ sessions:
 judges:
   proxy: {id: Qwen/Qwen2.5-7B-Instruct, quant: 4bit, mode: logit, batch: 4}     # selection judge (unchanged)
   qwen3: {id: Qwen/Qwen3-8B, quant: 4bit, mode: logit, batch: 4}                # organizers' judge model, thinking off
-  qwen3_cot: {id: Qwen/Qwen3-8B, quant: 4bit, mode: cot, batch: 8, cot_tokens: 512, min_parse_rate: 0.9}   # organizers format, fixed parser; smoke gates on NATURAL parses
+  qwen3_cot: {id: Qwen/Qwen3-8B, quant: 4bit, mode: cot, batch: 8, cot_tokens: 512, cot_tokens_lq: 1024, min_parse_rate: 0.9}   # organizers format, fixed parser; smoke gates on NATURAL parses of UNSTEERED outputs; LQ 1024 tokens (c3-r1b s7: LQ natural parse 33-65% at 512)
 primary_judge: proxy
 secondary_judges: [qwen3]
 exploratory: false                     # heads/cgate dropped for good after c3-r1 (failed on Llama)

@@ -1,19 +1,20 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c3-r1b (stage c3_grid, configs/c3_grid.yaml; cycles.md C3b). Every session opens with an end-to-end self-smoke
-# of ITS OWN models (access -> hooks attach -> 8-item + one real batch at 96 tokens -> every judge of the session
-# scores 8 items -> partial zip) and exits non-zero within minutes on any failure (no separate r0 release).
-#   s1 Llama-3.1-8B L2-3 | s2 Llama L4-5 + L6 r0.375/0.75 | s3 Mistral-7B L2-3 | s4 Mistral L4-5 + L6 r0.375/0.75
-#   s5 Qwen2.5-7B L2-3 | s6 Qwen L4 + L5/L8 r0.375/0.75 | s7 fixed explanation-judge re-score of the c3-r1 s5 design
-#   s8 tiny-aya-global full selection (release ALONE, sessions list [8]; c3-r1-s2 died on token_type_ids)
-#   (s1-s6: ratios 0.25/0.375/0.5/0.75, probe-gate x1 twin at every point, c3-r1 base re-run as anchor)
-# Other C3 stages: c3-r1-s2 (tiny-aya selection) = STAGE=c3_select session 2 at the c3-r1 commit;
-# c3-r2 = "STAGE=c3_report bash run_kaggle.sh {session}" once `python -m clas_steer.pins` has written the pins.
+# Round c3-r2 (stage c3_report, configs/c3_report.yaml; cycles.md C3 / C3b "c3-r2 BUILT"): held-out report q30-69,
+# 81 pairs x 10 questions = 810 items/arm, 384 tokens, Qwen3-8B logit primary judge, proxy judge while time remains.
+# Pins written by `python -m clas_steer.pins` (configs/c3_report_pins.json). Every session first smokes EVERY one of its
+# arms at 384 tokens, one real 32-item batch at its pinned layer, every judge on unsteered + steered real-length outputs,
+# and the partial zip; any failure exits 4 (7 on denied access, 8 on a null pin, 5 on an environment mismatch).
+#   s1 Llama-3.1-8B (L6 r0.375) | s2 tiny-aya-global (L7 r0.5) | s3 Qwen2.5-7B (L8 r0.375) | s4 Mistral-7B (L6 r0.5)
+#   arms s1-s4: none, prompt_ref, dm_best, lape_best, proposed (gate x1), rand_dir_s42, vs_rest
+#   s5 Llama noise rerun {none, dm_best, proposed}: dispatch on ANOTHER account than s1 (PAPER_PLAN T5)
+# Plan per session (measured c3-r1/c3-r1b rates, c3_stage.report_estimate): s1-s4 planned 6.7 h (setup 0.9 + gen 3.5 +
+# Qwen3 2.3) + proxy 2.4 h if time = 9.1 h max; s5 3.5 h + 1.1 h = 4.5 h. HARD_STOP 10.25 h.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 8
+sessions: 5
 accelerator: gpu         # 2 x Tesla T4
 internet: true           # clone, pip, model/dataset downloads
-budget_hours: 11.5       # bot max; Kaggle limit 12 h (a started session runs to the cap even at 0 quota); HARD_STOP 10.25 h; planned <= ~5 h
-est_hours: 4.8           # s1/s3/s5 ~4.1 h (19 arms), s2/s4 ~4.8 h (23 arms), s6 ~4.1 h (19 arms), s7 ~3.7 h (CoT 512)
-secrets: ["HF_TOKEN"]    # gated Llama (s1, s2); never printed, scrubbed from the env after the generator download
+budget_hours: 11.5       # bot max; Kaggle limit 12 h (a started session runs to the cap even at 0 quota); HARD_STOP 10.25 h
+est_hours: 9.1           # s1-s4 <= 9.1 h (6.7 h planned + proxy judge if time), s5 4.5 h
+secrets: ["HF_TOKEN"]    # gated Llama (s1, s5) and tiny-aya (s2); never printed, scrubbed from the env after the download
 setup: ""
-run: "STAGE=c3_grid bash run_kaggle.sh {session}"
+run: "STAGE=c3_report bash run_kaggle.sh {session}"

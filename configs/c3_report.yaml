@@ -1,19 +1,21 @@
-# C3 round c3-r2 (stage c3_report): held-out report of the configs SELECTED in c3-r1. Built 2026-12-03, release later.
+# C3 round c3-r2 (stage c3_report): held-out report of the configs SELECTED in c3-r1 + c3-r1b. Built 2026-12-03,
+# pins written 2026-12-05 by `python -m clas_steer.pins` (provenance configs/c3_report_pins.json), released as c3-r2.
 # q30-69 (never used before), 81 pairs over T1/T2/T3 (configs/c3_pairs.yaml `report`), 10 questions per pair =
 # 810 items per arm, 384 new tokens, Qwen3-8B judge (closest to the organizers' scorer) + proxy if time allows.
-# The stage REFUSES to start (exit 8, "PIN REQUIRED") while any pin below is null: fill them from the c3-r1
-# baseline.json / components_proxy.csv of each session, by the PROTOCOL selection rule, BEFORE releasing.
+# The stage REFUSES to start (exit 8, "PIN REQUIRED") while any pin of its session is null.
+# Every session first smokes EVERY one of its arms on 8 held-out items at 384 tokens, one real 32-item batch at the
+# pinned layer (plain + gate+orth), and every judge on 8 UNSTEERED + 8 steered real-length outputs (exit 4 on failure).
 cycle: c3
 pairs_file: configs/c3_pairs.yaml
 q_per_pair: 10
 sessions:                              # Llama mirror only with env ALLOW_LLAMA_MIRROR=1 (owner policy); else exit 7 on denial
   1: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama}
-  2: {role: report, model: CohereLabs/tiny-aya-global, fallbacks: [Qwen/Qwen2.5-3B-Instruct], pins: aya}
+  2: {role: report, model: CohereLabs/tiny-aya-global, fallbacks: [], pins: aya}   # no 3B fallback (as c3-r1c s8): denial -> exit 7 in minutes
   3: {role: report, model: Qwen/Qwen2.5-7B-Instruct, fallbacks: [], pins: qwen}
   4: {role: report, model: mistralai/Mistral-7B-Instruct-v0.3, fallbacks: [], pins: mistral}
   5: {role: report, model: meta-llama/Llama-3.1-8B-Instruct, fallbacks: [], mirror_fallbacks: [unsloth/Llama-3.1-8B-Instruct], pins: llama,
       only_arms: [none, dm_best, proposed], rerun_of: 1}     # noise rerun on another account/GPU (PAPER_PLAN T5)
-pins:                                  # layer_frac and ratio must be grid points of c3_select.yaml
+pins:                                  # written ONLY by clas_steer.pins (explicit layer from the c3-r1 + c3-r1b grids)
   llama: {"layer": 6, "layer_frac": null, "ratio": 0.375, "lape_rate": 8, "proposed": {"gate_mult": 1.0, "orth": false, "heads": false, "cgate": false}}   # written by clas_steer.pins (provenance: configs/c3_report_pins.json)
   aya: {"layer": 7, "layer_frac": null, "ratio": 0.5, "lape_rate": 8, "proposed": {"gate_mult": 1.0, "orth": false, "heads": false, "cgate": false}}   # written by clas_steer.pins (provenance: configs/c3_report_pins.json)
   qwen: {"layer": 8, "layer_frac": null, "ratio": 0.375, "lape_rate": 8, "proposed": {"gate_mult": 1.0, "orth": false, "heads": false, "cgate": false}}   # written by clas_steer.pins (provenance: configs/c3_report_pins.json)
@@ -40,15 +42,16 @@ n_boot: 1000
 judge_chunk: 2
 release_generator: true
 release_judges: true
-priors:
-  gen_hf_per_item_96: 0.40             # scaled x T/96 by the stage (384 tokens -> 1.6 s/item prior)
+priors:                                # measured per-unit rates of c3-r1 / c3-r1b (summary.json ledger_per_unit, max over models)
+  gen_hf_per_item_96: 0.48             # measured 0.443 (Qwen) .. 0.484 (tiny-aya) s/item at 96 tokens, batch 32, 2 x T4
+  gen_long_factor: 1.15                # x T/96 linear + 15% for the longer KV cache at 384 tokens (unmeasured) -> 2.21 s/item
   manual_factor: 1.25
   cgate_factor: 2.2
-  judge_logit_per_item: 0.60
-  judge_long_factor: 1.4
-  judge_cot_per_item: 6.0
-  download: 600
+  judge_logit_per_item: 0.78           # measured 0.63 .. 0.78 s/item (both criteria) on 96-token outputs
+  judge_long_factor: 1.8               # responses up to 1500 chars (~4x the 96-token text) -> 1.40 s/item (unmeasured)
+  judge_cot_per_item: 8.0
+  download: 300                        # measured <= 110 s per model
   load: 240
-  smoke: 1200
-  stats: 900
-  lape_stats: 900
+  smoke: 1800                          # measured 230-410 s (c3-r1b); now + every arm x 8 items x 384 tokens + 2 judge sets
+  stats: 400                           # measured <= 365 s
+  lape_stats: 350                      # measured <= 318 s

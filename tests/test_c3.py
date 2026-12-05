@@ -86,10 +86,22 @@ def test_pick_base_tiebreak():
         C.pick_base(rows, {"zzz"})
 
 
+NULL_PIN = {"layer": None, "layer_frac": None, "ratio": None, "lape_rate": None, "proposed": None}
+
+
+def _null_report_cfg(tmp_path):
+    """c3_report.yaml with every pin null (the committed one is filled since 2026-12-05: tests/test_c3r2.py)."""
+    cfg = yaml.safe_load((ROOT / "configs" / "c3_report.yaml").read_text())
+    cfg["pins"] = {k: dict(NULL_PIN) for k in cfg["pins"]}
+    p = tmp_path / "c3_report_null.yaml"
+    p.write_text(yaml.safe_dump(cfg))
+    return p
+
+
 def test_report_pins_fail_fast_and_arms():
     for k in REP["pins"]:
         with pytest.raises(C.PinMissing, match="PIN REQUIRED"):
-            C.check_pins(REP["pins"][k], k)                                 # committed config: every pin still null
+            C.check_pins(NULL_PIN, k)
     pin = {"layer_frac": 0.28125, "ratio": 1.0, "lape_rate": 5, "proposed": {"gate_mult": 1.5, "orth": True, "heads": False, "cgate": False}}
     C.check_pins(pin, "llama")
     arms = C.build_report(REP, pin, 32)
@@ -106,7 +118,7 @@ def test_report_pins_fail_fast_and_arms():
 
 
 def test_report_stage_refuses_without_pins(tmp_path):
-    rc = C.run("c3_report", str(ROOT / "configs" / "c3_report.yaml"), tmp_path / "out", tmp_path / "work", 1)
+    rc = C.run("c3_report", str(_null_report_cfg(tmp_path)), tmp_path / "out", tmp_path / "work", 1)
     assert rc == 8
     assert "PIN_REQUIRED" in (tmp_path / "out" / "summary.json").read_text()
 
@@ -115,7 +127,7 @@ def test_priors_and_kinds():
     p = C.build_priors(SEL, 96)
     assert p["gen_hf_96"] == pytest.approx(0.40) and p["gen_cgate_96"] == pytest.approx(0.88)
     p4 = C.build_priors(REP, 384)
-    assert p4["gen_hf_384"] == pytest.approx(1.6) and p4["judge_logit"] == pytest.approx(0.84)
+    assert p4["gen_hf_384"] == pytest.approx(0.48 * 4 * 1.15) and p4["judge_logit"] == pytest.approx(0.78 * 1.8)   # measured c3-r1b rates
     a = C.dm_arm("x", 3, ratio=1.0, cgate_tau=0.05)
     assert C.gen_kind(a, 96) == "gen_cgate_96" and C.gen_kind(C.C3Arm("none", "none"), 96) == "gen_hf_96"
 
@@ -305,7 +317,7 @@ def test_mirror_policy_off_by_default():
     assert A.candidates(s1, env={}) == []
     assert A.candidates(s1, env={"ALLOW_LLAMA_MIRROR": "1"}) == ["unsloth/Llama-3.1-8B-Instruct"]
     assert A.candidates(SEL["sessions"][2], env={}) == ["Qwen/Qwen2.5-3B-Instruct"]
-    for k in (1, 5):
+    for k in (1, 2, 5):
         assert A.candidates(REP["sessions"][k], env={}) == []
     km = (ROOT / "kaggle-run.yml").read_text()
     assert "ALLOW_LLAMA_MIRROR=1" not in km.split("run:")[1]
