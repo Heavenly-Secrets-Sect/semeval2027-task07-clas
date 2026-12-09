@@ -3,7 +3,7 @@ Last updated: 2026-12-05 (builder: c3-r2 BUILT, pins committed, not released). U
 
 ## Task
 - SemEval-2027 Task 7: CLaS (conditional): https://clas-semeval2027.github.io/clas.semeval2027/task/
-- **REGISTERED 2026-12-10** (owner submitted the form: all tracks T1/T2/T3/Bonus; models Llama-3.1-8B-Instruct + tiny-aya-global; Qwen2.5-7B/Mistral-7B as analysis only). Note: the form names T3 "Full Multi-Language Steering" (our older note said steering into ja/ru/de): re-read the task page.
+- **REGISTERED 2026-12-10** as team **Annie&Leon** (owner submitted the form: all tracks T1/T2/T3/Bonus; models Llama-3.1-8B-Instruct + tiny-aya-global; Qwen2.5-7B/Mistral-7B as analysis only). Note: the form names T3 "Full Multi-Language Steering" (our older note said steering into ja/ru/de): re-read the task page.
 - Platform: Register through the form on clas-semeval2027.github.io/clas.semeval2027/register/ (registration deadline 31 Dec 2026 CONFIRMED on the Dates page; registering does not commit to a method). Submit CODE through a form on the site (instructions published closer to evaluation); organizers run it on A100/H100 GPUs. Contact clas.semeval2027@gmail.com.
 - Data: GitHub d-gurgurov/CLaS-SemEval-2027 (FLORES-200 devtest subsets, CLaS-Bench validation set, baselines); local copy in data/task-repo (gitignored). No training set; 100 unseen questions per language at test.
 - Metric: Harmonic mean of language compliance, query relevance (LLM judge) and language quality (LLM judge). Tracks: T1 high-resource (10 languages), T2 low-resource, T3 steering into ja/ru/de, bonus refusal.
