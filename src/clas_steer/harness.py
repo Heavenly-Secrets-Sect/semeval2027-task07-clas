@@ -179,7 +179,8 @@ def main(argv=None) -> int:
     if not a:
         print(__doc__); return 2
     if a[0] == "zip" and len(a) >= 3:
-        write_zip(Path(a[1]), [Path(x) for x in a[2:]], keep_names=("vectors_small.pt",))
+        write_zip(Path(a[1]), [Path(x) for x in a[2:]],
+                  keep_names=("vectors_small.pt", "rebuilt_vectors.safetensors", "bonus_vectors.safetensors"))
         return 0
     if a[0] == "hardstop":
         print(int(hard_stop_from_env()))

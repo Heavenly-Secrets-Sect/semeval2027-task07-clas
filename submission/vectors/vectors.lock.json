@@ -1,0 +1,15 @@
+{
+  "hf_repo": "kietnt0603/semeval2027-task07-clas-finalfit",
+  "files": {
+    "vectors/llama-3.1-8b-instruct.safetensors": {
+      "sha256": "5254a3efbae227a6929cf65ddbf20aeb4023e4b3db52ee5f24d18101fb6d7f17",
+      "bytes": 656216,
+      "hf_path": "submission/vectors/llama-3.1-8b-instruct.safetensors"
+    },
+    "vectors/tiny-aya-global.safetensors": {
+      "sha256": "2976dc96465b8ebc8e3dc4c0cf66bf69ca1dd3b5d2d14a6accdb9605de2e9c34",
+      "bytes": 328544,
+      "hf_path": "submission/vectors/tiny-aya-global.safetensors"
+    }
+  }
+}

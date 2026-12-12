@@ -140,8 +140,8 @@ def test_requirements_exactly_pinned_to_c3r1b():
     assert "pip install -q fasttext==0.9.3" in sh and " -U" not in sh and "--upgrade" not in sh
 
 
-def test_manifest_is_c3r2():
+def test_manifest_is_current_round():
+    """c3-r2 was released from d59fbaa; the manifest now holds the next round (ff-r1, tests/test_ff.py)."""
     m = yaml.safe_load((ROOT / "kaggle-run.yml").read_text())
-    assert m["run"] == "STAGE=c3_report bash run_kaggle.sh {session}"
-    assert m["sessions"] == 5 and m["budget_hours"] == 11.5 and m["secrets"] == ["HF_TOKEN"]
-    assert m["accelerator"] == "gpu"
+    assert m["run"] in ("STAGE=c3_report bash run_kaggle.sh {session}", "STAGE=ff_smoke bash run_kaggle.sh {session}")
+    assert m["budget_hours"] == 11.5 and m["secrets"] == ["HF_TOKEN"] and m["accelerator"] == "gpu"

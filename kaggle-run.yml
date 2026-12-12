@@ -1,20 +1,20 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c3-r2 (stage c3_report, configs/c3_report.yaml; cycles.md C3 / C3b "c3-r2 BUILT"): held-out report q30-69,
-# 81 pairs x 10 questions = 810 items/arm, 384 tokens, Qwen3-8B logit primary judge, proxy judge while time remains.
-# Pins written by `python -m clas_steer.pins` (configs/c3_report_pins.json). Every session first smokes EVERY one of its
-# arms at 384 tokens, one real 32-item batch at its pinned layer, every judge on unsteered + steered real-length outputs,
-# and the partial zip; any failure exits 4 (7 on denied access, 8 on a null pin, 5 on an environment mismatch).
-#   s1 Llama-3.1-8B (L6 r0.375) | s2 tiny-aya-global (L7 r0.5) | s3 Qwen2.5-7B (L8 r0.375) | s4 Mistral-7B (L6 r0.5)
-#   arms s1-s4: none, prompt_ref, dm_best, lape_best, proposed (gate x1), rand_dir_s42, vs_rest
-#   s5 Llama noise rerun {none, dm_best, proposed}: dispatch on ANOTHER account than s1 (PAPER_PLAN T5)
-# Plan per session (measured c3-r1/c3-r1b rates, c3_stage.report_estimate): s1-s4 planned 6.7 h (setup 0.9 + gen 3.5 +
-# Qwen3 2.3) + proxy 2.4 h if time = 9.1 h max; s5 3.5 h + 1.1 h = 4.5 h. HARD_STOP 10.25 h.
+# Round ff-r1 (stage ff_smoke, configs/ff_smoke.yaml, src/clas_steer/ff_stage.py; cycles.md FF; PROTOCOL 2026-12-12):
+# end-to-end check of the code submission in submission/ as the organisers will run it, one required model per session.
+#   s1 meta-llama/Llama-3.1-8B-Instruct | s2 CohereLabs/tiny-aya-global
+# Each session: HF private-repo upload smoke (exit 9 in minutes if HF_TOKEN lacks write scope), organisers' scorer cloned
+# at a pinned commit, package layout check + unit tests by path, hook equivalence with the research hook, the 32 longest
+# questions at batch 32 x 1024 tokens, vector rebuild from FLORES vs the shipped vectors, bonus refusal pin selection
+# (6-point pre-registered grid), `submission/run.py` on every pair of T1/T2/T3(ja,ru,de) with diffmean AND gate plus the
+# bonus track, the organisers' evaluate.py / evaluate_refusal.py (Qwen3-8B nf4 judge on a fixed pair subset, LFS on all),
+# then the tested package, rebuilt + bonus vectors and all generations/scores -> kietnt0603/semeval2027-task07-clas-finalfit.
+# Plan (priors in configs/ff_smoke.yaml, 1024-token rate UNMEASURED): s1 ~3.0 h wall, s2 ~2.3 h; HARD_STOP 10.25 h.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 5
-accelerator: gpu         # 2 x Tesla T4
-internet: true           # clone, pip, model/dataset downloads
-budget_hours: 11.5       # bot max; Kaggle limit 12 h (a started session runs to the cap even at 0 quota); HARD_STOP 10.25 h
-est_hours: 9.1           # s1-s4 <= 9.1 h (6.7 h planned + proxy judge if time), s5 4.5 h
-secrets: ["HF_TOKEN"]    # gated Llama (s1, s5) and tiny-aya (s2); never printed, scrubbed from the env after the download
+sessions: 2
+accelerator: gpu         # 2 x Tesla T4 (Llama-3.1-8B fp16 does not fit one T4)
+internet: true           # clone, pip, model/dataset downloads, HF upload
+budget_hours: 11.5       # bot max; Kaggle limit 12 h; HARD_STOP 10.25 h
+est_hours: 3.0
+secrets: ["HF_TOKEN"]    # gated Llama / tiny-aya download AND the private-repo upload: needs WRITE scope; never printed
 setup: ""
-run: "STAGE=c3_report bash run_kaggle.sh {session}"
+run: "STAGE=ff_smoke bash run_kaggle.sh {session}"

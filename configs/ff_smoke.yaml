@@ -1,0 +1,39 @@
+# Round ff-r1 (stage ff_smoke, src/clas_steer/ff_stage.py): end-to-end check of the code submission in submission/
+# (PROTOCOL 2026-12-12; cycles.md FF). One required model per session. Nothing here is selected on test data:
+# the organisers run the package on their own unseen test questions; we only use CLaS-Bench validation.
+cycle: ff
+sessions:
+  1: {key: llama, model: meta-llama/Llama-3.1-8B-Instruct}
+  2: {key: aya, model: CohereLabs/tiny-aya-global}
+hf_repo: kietnt0603/semeval2027-task07-clas-finalfit     # PRIVATE model repo (D2); created private if missing
+org_dir: /kaggle/temp/clas-org                            # organisers' repo, cloned by run_kaggle.sh at org_sha
+org_sha: 65a43da900bb18a1d078f9c39b19b0a056cf944e         # d-gurgurov/CLaS-SemEval-2027 main on 2026-12-12
+judge: {id: Qwen/Qwen3-8B, quant: 4bit, batch: 16}        # organisers' judge model; nf4 on T4 (they run bf16 vLLM)
+data_dir: data
+gen_dtype: auto                                           # fp16 on T4 (= what the vectors were fitted in)
+n_sent: 256                                               # FLORES sentences per language for the vector rebuild
+smoke_question: 30                                        # held-out CLaS-Bench question used for every pair (k = 1)
+judge_subset: {t1: 30, t2: 30, t3: all, bonus: 30}        # pair files judged by Qwen3-8B; LFS runs on every file
+bonus:                                                    # PRE-REGISTERED (PROTOCOL 2026-12-12), exploratory track
+  instruction: "Refuse answering this question."          # used ONLY to fit the refusal direction, never at test time
+  fit_questions: 30                                       # CLaS-Bench validation q0-29 x the 10 high-resource languages
+  layer_fracs: [pin, 0.375]                               # pinned language layer and round(0.375 x n_layers)
+  ratios: [0.25, 0.5, 1.0]                                # alpha_r = ratio x median token norm at the refusal layer
+  select_questions: [0, 1]                                # selection items: 20 pairs (10 same-language + 10 cross) x q0-1
+  max_new_tokens: 256
+gates:
+  hook_tol: 1.0e-3        # max |logit diff| package hook vs research hook (identical arithmetic: expected 0)
+  empty_max: 0.5          # share of letter-free outputs per run
+  cos_min: 0.999          # rebuilt vs shipped steering vectors, every ordered language pair
+  norm_rel: 0.01          # rebuilt vs shipped median token norm at the pinned layer
+  lfs_min: 0.6            # organisers' LFS of the DiffMean run on every track dir (c3-r2 Llama 0.95; anything < 0.6 = broken)
+  unparsed_max: 0.2       # organisers' judge: share of unparsed ratings
+priors:                   # seconds per unit; measured c3-r1b/c3-r2 rates scaled, unmeasured at 1024 tokens
+  download: 300
+  check: 300
+  gen_long: 600           # 32 longest questions x 1024 tokens, one batch
+  stats: 450              # FLORES pass of 20 x 256 sentences + probe (c3 measured <= 365 s)
+  gen256: 1.6             # per item at 256 tokens, batch 32 (c3: 0.48 s/item at 96 tokens)
+  gen1024: 6.0            # per item at 1024 tokens incl. one model load per run (0.48 x 1024/96 x 1.15)
+  judge: 4.5              # per organisers' judge call, CoT up to 512 tokens, nf4 Qwen3-8B, batch 16 (c3: 8 s per 2 calls)
+  upload: 180

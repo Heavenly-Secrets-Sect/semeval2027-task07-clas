@@ -13,6 +13,10 @@ export SESSION_T0
 # STAGE=c3_report          C3 r2: held-out report of the pinned configs (refuses to start while a pin is null);
 #                          s1 Llama, s2 tiny-aya, s3 Qwen-7B, s4 Mistral-7B, s5 Llama noise rerun {none, dm_best, proposed}
 # STAGE=c3_grid            C3 r1b: low-layer DiffMean grid + gate twins (s1-s6), fixed explanation-judge re-score (s7)
+# STAGE=ff_smoke           FF r1: end-to-end check of the code submission in submission/ (s1 Llama, s2 tiny-aya): package
+#                          layout check, unit tests by path, hook equivalence, longest inputs at 1024 tokens, vector rebuild,
+#                          bonus pin selection, `submission/run.py` on every pair of T1/T2/T3/bonus, organisers' scorer
+#                          (cloned at CLAS_ORG_SHA), uploads to the private HF repo (needs a write-scope HF_TOKEN)
 # Env: BUDGET_HOURS (default 11.5 = kaggle-run.yml budget_hours; the bot's hard limit is budget + 0.5 h),
 #      C3_SMOKE_ONLY=1 (c3-r0: access/hook/judge gate only), ALLOW_LLAMA_MIRROR=1 (owner policy: OFF by default;
 #      enables the ungated unsloth Llama mirror as s1 fallback), CLAS_MODEL / CLAS_JUDGE (c1/c2 overrides),
@@ -74,7 +78,7 @@ case "$STAGE" in
     echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$WORK/info.txt"
     ZIPDIR="$WORK"
     ;;
-  c1_smoke|c1_baseline_proxy|c2_night|c3_select|c3_report|c3_grid)
+  c1_smoke|c1_baseline_proxy|c2_night|c3_select|c3_report|c3_grid|ff_smoke)
     SDIR="$WORK/$STAGE"; ZIPDIR="$SDIR/out"
     mkdir -p "$ZIPDIR"
     PIPLOG="$ZIPDIR/pip_install.log"
@@ -116,6 +120,22 @@ PYV
     fi
     export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
     export CLAS_ZIP_DIR="$OUT"                       # partial zips land next to the final one
+    if [ "$STAGE" = ff_smoke ]; then
+      # organisers' scorer at a pinned commit (outside $WORK: never zipped); fail fast if it cannot be fetched
+      export CLAS_ORG_DIR=/kaggle/temp/clas-org
+      ORG_SHA=$(python -c "import yaml;print(yaml.safe_load(open('configs/ff_smoke.yaml'))['org_sha'])")
+      if [ ! -f "$CLAS_ORG_DIR/evaluate.py" ]; then
+        git clone -q https://github.com/d-gurgurov/CLaS-SemEval-2027 "$CLAS_ORG_DIR" \
+          && git -C "$CLAS_ORG_DIR" checkout -q "$ORG_SHA" \
+          || { echo "cannot fetch the organisers' scorer at $ORG_SHA" >&2; exit 4; }
+      fi
+      git -C "$CLAS_ORG_DIR" rev-parse HEAD > "$ZIPDIR/org_sha.txt"
+      # unit tests by file path (Kaggle ships a top-level `tests` package); CPU, seconds
+      if ! python -m pytest -q -p no:cacheprovider "$PWD/tests/test_ff.py" > "$ZIPDIR/unit_tests.txt" 2>&1; then
+        tail -n 30 "$ZIPDIR/unit_tests.txt" >&2; echo "unit tests failed" >&2; exit 4
+      fi
+      tail -n 1 "$ZIPDIR/unit_tests.txt"
+    fi
     export CLAS_MODEL_DIR="${CLAS_MODEL_DIR:-/kaggle/temp/models}"   # gated snapshots: outside $WORK, never zipped
     EXTRA=()
     [ -n "${CLAS_MODEL:-}" ] && EXTRA+=(--set "model=${CLAS_MODEL}")

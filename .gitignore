@@ -1,5 +1,7 @@
 # task data is never committed (licenses; the repo is public so Kaggle can clone it)
 *.pt
+# learned artefacts (steering vectors, probes, refusal directions) live in the PRIVATE HF repo, never in this public repo
+*.safetensors
 *.py[cod]
 *.zip
 .DS_Store
@@ -10,3 +12,4 @@
 __pycache__/
 runs_inbox/
 local_out/
+dist/
