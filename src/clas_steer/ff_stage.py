@@ -430,6 +430,17 @@ def run(cfg_path: str, out: Path, work: Path, session: int, require_gpu: bool, o
         job("gen1024", "package_diffmean_t1_t2_t3", lambda: pkg_run("diffmean", ["t1", "t2", "t3"], gens / "diffmean"),
             units=n_main)
         check_runs(gens / "diffmean", "diffmean", ["t1", "t2", "t3"])
+        # the organisers run bf16 (vLLM dtype="bfloat16" on A100/H100); our vectors were fitted in fp16 on T4. Exercise
+        # the package's bf16 path for real (T4 runs bf16 without tensor cores: slower, same arithmetic) on T3/ja.
+        job("gen1024", "package_diffmean_bf16_t3_ja",
+            lambda: pkg_run("diffmean", ["t3"], gens / "diffmean_bf16", extra=("--dtype", "bf16", "--t3-target", "ja")),
+            units=19)
+        vbf = validate_gen_dir(gens / "diffmean_bf16" / Path(acc.path).name.split("__")[-1] / "t3/ja" / "steering",
+                               PL.pairs("t3", "ja"), 1, hf_id, "t3")
+        logbf = (out / "pkg_diffmean_t3.log").read_text(errors="replace")
+        vbf["dtype_logged"] = "torch.bfloat16" in logbf
+        gate("package_run_bf16", vbf["ok"] and vbf["dtype_logged"]
+             and vbf["empty_rate"] <= float(cfg["gates"]["empty_max"]), vbf)
         job("gen1024", "package_gate_t1_t2_t3", lambda: pkg_run("gate", ["t1", "t2", "t3"], gens / "gate"), units=n_main)
         check_runs(gens / "gate", "gate", ["t1", "t2", "t3"])
 
@@ -463,6 +474,7 @@ def run(cfg_path: str, out: Path, work: Path, session: int, require_gpu: bool, o
         from safetensors.torch import save_file
         save_file({f"refusal_dir_L{best['layer']}": rdirs[f"refusal_dir_L{best['layer']}"]}, str(pkg_b / rel),
                   metadata={"model": hf_id})
+        ff_pack.lock_file(rel, pkg_b)       # the copy's lock only; the bonus file goes to HF in package_tested.zip
         cb = json.loads((pkg_b / "config.json").read_text())
         cb["models"][key]["bonus"] = {"enabled": True, "vectors": rel, "refusal_layer": best["layer"],
                                       "refusal_ratio": best["ratio"], "refusal_alpha": best["alpha"],
@@ -503,6 +515,7 @@ def run(cfg_path: str, out: Path, work: Path, session: int, require_gpu: bool, o
             return files * (1 if refusal else 2)
         for td in tdirs:
             job("judge", f"score_diffmean_{td}", lambda td=td: score_dir("diffmean", td), units=calls(td))
+        job("judge", "score_diffmean_bf16_t3/ja", lambda: score_dir("diffmean_bf16", "t3/ja"), units=calls("t3/ja"))
         job("judge", "score_bonus", lambda: score_dir("bonus", "bonus", refusal=True), units=calls("bonus", True))
         for td in tdirs:
             job("judge", f"score_gate_{td}", lambda td=td: score_dir("gate", td), units=calls(td), must=False)
@@ -510,7 +523,7 @@ def run(cfg_path: str, out: Path, work: Path, session: int, require_gpu: bool, o
         summary["scores"] = res_scores
 
         # ---- 8 gates on the scored runs -----------------------------------------------------------------
-        dm = [v["lfs_all"] for k, v in res_scores.items() if k.startswith("diffmean/")]
+        dm = [v["lfs_all"] for k, v in res_scores.items() if k.startswith("diffmean")]   # incl. diffmean_bf16
         gate("lfs_floor_diffmean", bool(dm) and min(dm) >= float(cfg["gates"]["lfs_min"]),
              {k: round(v["lfs_all"], 3) for k, v in res_scores.items()})
         unp = {k: round(v["unparsed_rate"], 3) for k, v in res_scores.items()}

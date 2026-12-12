@@ -14,7 +14,7 @@ steering vector to the residual stream at one decoder layer.
   on older ones.
 - Access to both gated models on Hugging Face (the usual `HF_TOKEN`).
 - Python 3.10 or newer, then `pip install -r requirements.txt`. Your installed torch build is used as is.
-- No other downloads. The steering vectors ship in `vectors/` (about 1 MB).
+- No other downloads. The steering vectors ship in `vectors/` (about 1 MB). (In our public source repository they are not committed; `vectors/vectors.lock.json` holds their sha256.)
 
 ## How to run it
 

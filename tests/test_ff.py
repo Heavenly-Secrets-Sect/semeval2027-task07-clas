@@ -428,3 +428,51 @@ def test_manifest_ff_r1():
     assert conf["sessions"][2]["model"] == "CohereLabs/tiny-aya-global"
     sh = (ROOT / "run_kaggle.sh").read_text()
     assert "|ff_smoke)" in sh and "tests/test_ff.py" in sh and "['org_sha']" in sh
+
+
+# ------------------------------------------------------------------------------------------------ vectors out of git
+def test_vectors_are_gitignored_and_locked():
+    r = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "--no-index", "-q",
+                        "submission/vectors/llama-3.1-8b-instruct.safetensors"])
+    if r.returncode == 128:
+        pytest.skip("not a git checkout")
+    assert r.returncode == 0                                              # learned artefacts never enter the public repo
+    lk = ff_pack.read_lock(PKG)
+    assert lk["hf_repo"] == "kietnt0603/semeval2027-task07-clas-finalfit"
+    assert {k for k in lk["files"]} == {v[3] for v in ff_pack.MODELS.values()}
+    assert all(len(e["sha256"]) == 64 and e["hf_path"] == "submission/" + k for k, e in lk["files"].items())
+
+
+def test_check_and_fetch_enforce_the_lock(tmp_path, monkeypatch):
+    pkg = tmp_path / "submission"
+    shutil.copytree(PKG, pkg, ignore=shutil.ignore_patterns("__pycache__"))
+    rel = ff_pack.MODELS["aya"][3]
+    good = (pkg / rel).read_bytes()
+    (pkg / rel).write_bytes(good[:-1] + bytes([good[-1] ^ 1]))          # tampered file
+    assert any("sha256 differs" in b for b in ff_pack.check(pkg, run_cli=False))
+    (pkg / rel).unlink()
+    assert any("fetch-vectors" in b for b in ff_pack.check(pkg, run_cli=False))
+    src = tmp_path / "hf" / rel
+    src.parent.mkdir(parents=True)
+    src.write_bytes(good)
+    seen = []
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download",
+                        lambda repo, path, repo_type, token: seen.append((repo, path, token)) or str(src))
+    ff_pack.fetch_vectors(pkg, token="t")
+    assert seen == [("kietnt0603/semeval2027-task07-clas-finalfit", "submission/" + rel, "t")]   # llama already ok
+    assert ff_pack.check(pkg, run_cli=False) == []
+    src.write_bytes(b"x" + good)
+    (pkg / rel).unlink()
+    with pytest.raises(SystemExit):
+        ff_pack.fetch_vectors(pkg, token="t")                            # wrong bytes on HF -> refuse
+    assert not (pkg / rel).exists()
+
+
+def test_run_py_accepts_organiser_args_but_never_an_instruction():
+    base = [sys.executable, "-I", str(PKG / "run.py"), "--model", "CohereLabs/tiny-aya-global", "--track", "t1", "--dry-run"]
+    r = subprocess.run(base + ["--instruction", "none", "--max-model-len", "4096", "--gpu-memory-utilization", "0.9"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    r = subprocess.run(base + ["--instruction", "english"], capture_output=True, text=True)
+    assert r.returncode != 0

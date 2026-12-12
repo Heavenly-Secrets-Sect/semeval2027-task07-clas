@@ -80,6 +80,11 @@ def main(argv=None) -> int:
     p.add_argument("--dtype", default=None, help="auto (bf16 on sm80+, fp16 on older GPUs) | bf16 | fp16 | fp32")
     p.add_argument("--overwrite", action="store_true", help="regenerate files that already exist")
     p.add_argument("--dry-run", action="store_true")
+    # accepted for drop-in compatibility with the organisers' run_baseline.py; a steering run never adds an instruction
+    p.add_argument("--instruction", default="none", choices=["none"],
+                   help="only 'none': this method never appends any instruction to the question")
+    p.add_argument("--max-model-len", type=int, default=None, help="ignored (vLLM option of run_baseline.py)")
+    p.add_argument("--gpu-memory-utilization", type=float, default=None, help="ignored (vLLM option of run_baseline.py)")
     a = p.parse_args(argv)
 
     cfg = load_config(a.config)

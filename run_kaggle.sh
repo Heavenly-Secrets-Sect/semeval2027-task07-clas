@@ -130,6 +130,12 @@ PYV
           || { echo "cannot fetch the organisers' scorer at $ORG_SHA" >&2; exit 4; }
       fi
       git -C "$CLAS_ORG_DIR" rev-parse HEAD > "$ZIPDIR/org_sha.txt"
+      # steering vectors are learned artefacts and never in the public git repo: fetch them from the PRIVATE HF repo
+      # (HF_TOKEN from the manifest secret, never printed) and verify sha256 against submission/vectors/vectors.lock.json
+      if ! python -m clas_steer.ff_pack fetch-vectors > "$ZIPDIR/fetch_vectors.txt" 2>&1; then
+        tail -n 5 "$ZIPDIR/fetch_vectors.txt" | grep -v -i token >&2; echo "cannot fetch the steering vectors from the private HF repo" >&2; exit 9
+      fi
+      tail -n 1 "$ZIPDIR/fetch_vectors.txt"
       # unit tests by file path (Kaggle ships a top-level `tests` package); CPU, seconds
       if ! python -m pytest -q -p no:cacheprovider "$PWD/tests/test_ff.py" > "$ZIPDIR/unit_tests.txt" 2>&1; then
         tail -n 30 "$ZIPDIR/unit_tests.txt" >&2; echo "unit tests failed" >&2; exit 4

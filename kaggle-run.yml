@@ -2,13 +2,14 @@
 # Round ff-r1 (stage ff_smoke, configs/ff_smoke.yaml, src/clas_steer/ff_stage.py; cycles.md FF; PROTOCOL 2026-12-12):
 # end-to-end check of the code submission in submission/ as the organisers will run it, one required model per session.
 #   s1 meta-llama/Llama-3.1-8B-Instruct | s2 CohereLabs/tiny-aya-global
-# Each session: HF private-repo upload smoke (exit 9 in minutes if HF_TOKEN lacks write scope), organisers' scorer cloned
+# Each session: steering vectors fetched from the private HF repo (sha256 vs submission/vectors/vectors.lock.json; exit 9),
+# HF private-repo upload smoke (exit 9 in minutes if HF_TOKEN lacks write scope), organisers' scorer cloned
 # at a pinned commit, package layout check + unit tests by path, hook equivalence with the research hook, the 32 longest
 # questions at batch 32 x 1024 tokens, vector rebuild from FLORES vs the shipped vectors, bonus refusal pin selection
-# (6-point pre-registered grid), `submission/run.py` on every pair of T1/T2/T3(ja,ru,de) with diffmean AND gate plus the
-# bonus track, the organisers' evaluate.py / evaluate_refusal.py (Qwen3-8B nf4 judge on a fixed pair subset, LFS on all),
+# (6-point pre-registered grid), `submission/run.py` on every pair of T1/T2/T3(ja,ru,de) with diffmean AND gate, DiffMean bf16 on T3/ja
+# (the organisers' dtype), the bonus track, the organisers' evaluate.py / evaluate_refusal.py (Qwen3-8B nf4 judge on a fixed pair subset, LFS on all),
 # then the tested package, rebuilt + bonus vectors and all generations/scores -> kietnt0603/semeval2027-task07-clas-finalfit.
-# Plan (priors in configs/ff_smoke.yaml, 1024-token rate UNMEASURED): s1 ~3.0 h wall, s2 ~2.3 h; HARD_STOP 10.25 h.
+# Plan (priors in configs/ff_smoke.yaml, 1024-token rate UNMEASURED): s1 ~3.2 h wall, s2 ~2.5 h; HARD_STOP 10.25 h.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
 sessions: 2
 accelerator: gpu         # 2 x Tesla T4 (Llama-3.1-8B fp16 does not fit one T4)

@@ -5,6 +5,14 @@
     python -m clas_steer.ff_pack import-bonus <ff_smoke_s<k>.zip> [--write]       # bonus pin from the ff-r1 session
     python -m clas_steer.ff_pack check [submission]                               # layout / consistency check
     python -m clas_steer.ff_pack pack [--out dist]                                # check, then zip the package
+    python -m clas_steer.ff_pack push-vectors                                     # local vectors -> private HF repo
+    python -m clas_steer.ff_pack fetch-vectors [submission]                       # private HF repo -> submission/vectors
+
+The steering vectors are LEARNED artefacts (FLORES language means + probe): the GitHub repo is public, so they are
+never committed (.gitignore *.safetensors). Only submission/vectors/vectors.lock.json is committed: sha256 + size of
+every vectors file. The files live in the PRIVATE HF repo kietnt0603/semeval2027-task07-clas-finalfit under
+submission/vectors/<name>; run_kaggle.sh fetches them with HF_TOKEN before anything else, `check` refuses any file
+whose sha256 differs from the lock, and the organisers' zip (`pack`) is assembled locally after `fetch-vectors`.
 
 Nothing here decides between DiffMean and the gate: `select` only applies the pre-registered rule (PROTOCOL
 2026-12-05 (b) + final-submission rule, as read in FINAL-FIT-PLAN 7: per required model, gate x1 iff the paired
@@ -32,6 +40,96 @@ MODELS = {   # key -> (hf id, hidden size, n layers, vectors file)
     "aya": ("CohereLabs/tiny-aya-global", 2048, 36, "vectors/tiny-aya-global.safetensors"),
 }
 MAX_PKG_MB = 25.0
+LOCK = "vectors/vectors.lock.json"
+HF_REPO = "kietnt0603/semeval2027-task07-clas-finalfit"
+HF_PREFIX = "submission/"            # repo path of a package file = HF_PREFIX + its path inside the package
+
+
+def sha256_file(p: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_lock(pkg: Path = PKG) -> dict:
+    p = pkg / LOCK
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {"hf_repo": HF_REPO, "files": {}}
+
+
+def lock_file(rel: str, pkg: Path = PKG) -> dict:
+    """Record sha256 + size of the package file `rel` (e.g. vectors/x.safetensors) in vectors.lock.json."""
+    lk = read_lock(pkg)
+    f = pkg / rel
+    lk.setdefault("hf_repo", HF_REPO)
+    lk.setdefault("files", {})[rel] = {"sha256": sha256_file(f), "bytes": f.stat().st_size,
+                                         "hf_path": HF_PREFIX + rel}
+    lk["files"] = dict(sorted(lk["files"].items()))
+    (pkg / LOCK).parent.mkdir(parents=True, exist_ok=True)
+    (pkg / LOCK).write_text(json.dumps(lk, indent=2) + "\n", encoding="utf-8")
+    return lk["files"][rel]
+
+
+def _token():
+    from .hf_auth import get_token
+    t = get_token()
+    if not t:                                   # local machine: the cached `huggingface-cli login` token
+        try:
+            from huggingface_hub import get_token as cached
+            t = cached()
+        except Exception:  # noqa: BLE001
+            t = None
+    if not t:
+        raise SystemExit("no HF token (HF_TOKEN / Kaggle secret / huggingface-cli login): cannot reach the private repo")
+    return t
+
+
+def push_vectors(pkg: Path = PKG, repo_id: str | None = None) -> list:
+    """Upload every locked file (sha256 must match the lock) to the private HF repo; verify listing + LFS sha256."""
+    from . import hf_store
+    lk = read_lock(pkg)
+    repo_id = repo_id or lk.get("hf_repo", HF_REPO)
+    files = {}
+    for rel, e in lk["files"].items():
+        if sha256_file(pkg / rel) != e["sha256"]:
+            raise SystemExit(f"{rel}: local sha256 != lock (re-run import-vectors / import-bonus)")
+        files[e["hf_path"]] = pkg / rel
+    a = hf_store.api(_token())
+    hf_store.ensure_private_repo(a, repo_id)
+    hf_store.upload_verified(a, files, repo_id, "vectors (ff_pack push-vectors)")
+    info = {i.path: i for i in a.get_paths_info(repo_id, list(files), repo_type="model")}
+    for rel, e in lk["files"].items():
+        got = getattr(getattr(info.get(e["hf_path"]), "lfs", None), "sha256", None)
+        if got is not None and got != e["sha256"]:
+            raise SystemExit(f"{e['hf_path']}: HF sha256 {got} != lock")
+    print(f"pushed {len(files)} vectors files to {repo_id} (private, sha256 verified)")
+    return sorted(files)
+
+
+def fetch_vectors(pkg: Path = PKG, token=None) -> list:
+    """Download every locked file from the private HF repo into the package; sha256 must match the lock.
+    Files already present with the right sha256 are kept (no network)."""
+    import shutil
+    lk = read_lock(pkg)
+    if not lk["files"]:
+        raise SystemExit(f"{pkg / LOCK}: no locked vectors files")
+    got = []
+    for rel, e in lk["files"].items():
+        dest = pkg / rel
+        if dest.is_file() and sha256_file(dest) == e["sha256"]:
+            got.append(rel)
+            continue
+        from huggingface_hub import hf_hub_download
+        p = hf_hub_download(lk.get("hf_repo", HF_REPO), e["hf_path"], repo_type="model", token=token or _token())
+        if sha256_file(Path(p)) != e["sha256"]:
+            raise SystemExit(f"{e['hf_path']}: downloaded sha256 != lock")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, dest)
+        got.append(rel)
+    print(f"vectors present and sha256-verified: {got}")
+    return got
 
 
 def _load_cfg(pkg: Path) -> dict:
@@ -88,6 +186,7 @@ def import_vectors(key: str, zpath: Path, pkg: Path = PKG, label: str | None = N
     out = pkg / rel
     out.parent.mkdir(parents=True, exist_ok=True)
     save_file(t, str(out), metadata=meta)
+    lock_file(rel, pkg)
     m["median_norm"] = med[layer]
     m["alpha"] = float(m["ratio"]) * med[layer]
     m["vectors_source"] = meta["source"]
@@ -177,6 +276,7 @@ def import_bonus(zpath: Path, write=False, pkg: Path = PKG) -> dict:
     cfg = _load_cfg(pkg)
     rel = f"vectors/{Path(MODELS[key][3]).stem}.bonus.safetensors"
     (pkg / rel).write_bytes(bv)
+    lock_file(rel, pkg)
     b = cfg["models"][key].setdefault("bonus", {})
     b.update({"enabled": True, "vectors": rel, "refusal_layer": int(pin["refusal_layer"]),
               "refusal_ratio": float(pin["refusal_ratio"]), "refusal_alpha": float(pin["refusal_alpha"]),
@@ -199,6 +299,16 @@ def check(pkg: Path = PKG, run_cli: bool = True) -> list:
     if bad:
         return bad
     cfg = _load_cfg(pkg)
+    lk = read_lock(pkg)["files"]
+    want_locked = [m.get("vectors") for m in cfg["models"].values()] + [
+        (m.get("bonus") or {}).get("vectors") for m in cfg["models"].values() if (m.get("bonus") or {}).get("enabled")]
+    for rel in filter(None, want_locked):
+        if rel not in lk:
+            bad.append(f"{rel}: not in {LOCK}")
+        elif not (pkg / rel).is_file():
+            bad.append(f"{rel}: missing (vectors are not in git: python -m clas_steer.ff_pack fetch-vectors)")
+        elif sha256_file(pkg / rel) != lk[rel]["sha256"]:
+            bad.append(f"{rel}: sha256 differs from {LOCK}")
     for key, (hf_id, d, n_layers, rel) in MODELS.items():
         m = cfg["models"].get(key)
         if m is None:
@@ -318,6 +428,8 @@ def main(argv=None) -> int:
     a3 = sub.add_parser("import-bonus"); a3.add_argument("zip", type=Path); a3.add_argument("--write", action="store_true")
     a4 = sub.add_parser("check"); a4.add_argument("pkg", nargs="?", type=Path, default=PKG)
     a5 = sub.add_parser("pack"); a5.add_argument("--out", type=Path, default=REPO / "dist")
+    sub.add_parser("push-vectors")
+    a7 = sub.add_parser("fetch-vectors"); a7.add_argument("pkg", nargs="?", type=Path, default=PKG)
     a = ap.parse_args(argv)
     if a.cmd == "import-vectors":
         import_vectors(a.model, a.zip, label=a.label)
@@ -331,6 +443,10 @@ def main(argv=None) -> int:
         return 0 if not bad else 1
     elif a.cmd == "pack":
         pack(a.out)
+    elif a.cmd == "push-vectors":
+        push_vectors()
+    elif a.cmd == "fetch-vectors":
+        fetch_vectors(a.pkg)
     return 0
 
 
