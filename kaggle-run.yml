@@ -9,7 +9,8 @@
 # (6-point pre-registered grid), `submission/run.py` on every pair of T1/T2/T3(ja,ru,de) with diffmean AND gate, DiffMean bf16 on T3/ja
 # (the organisers' dtype), the bonus track, the organisers' evaluate.py / evaluate_refusal.py (Qwen3-8B nf4 judge on a fixed pair subset, LFS on all),
 # then the tested package, rebuilt + bonus vectors and all generations/scores -> kietnt0603/semeval2027-task07-clas-finalfit.
-# Plan (priors in configs/ff_smoke.yaml, 1024-token rate UNMEASURED): s1 ~3.2 h wall, s2 ~2.5 h; HARD_STOP 10.25 h.
+# Plan: s1 RE-JUDGES the saved generations of the failed e2c2787 s1 (configs/ff_smoke.yaml resume; needs
+# `ff_pack push-resume` first) ~1.0 h; s2 full run ~2.8 h (s1 measured 2.29 h incl. 30 min judge); HARD_STOP 10.25 h.
 notebook: clas-ci        # dedicated CI slug; never reuse a hand-run notebook
 sessions: 2
 accelerator: gpu         # 2 x Tesla T4 (Llama-3.1-8B fp16 does not fit one T4)

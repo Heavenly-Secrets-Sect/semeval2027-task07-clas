@@ -8,7 +8,16 @@ sessions:
 hf_repo: kietnt0603/semeval2027-task07-clas-finalfit     # PRIVATE model repo (D2); created private if missing
 org_dir: /kaggle/temp/clas-org                            # organisers' repo, cloned by run_kaggle.sh at org_sha
 org_sha: 65a43da900bb18a1d078f9c39b19b0a056cf944e         # d-gurgurov/CLaS-SemEval-2027 main on 2026-12-12
-judge: {id: Qwen/Qwen3-8B, quant: 4bit, batch: 16}        # organisers' judge model; nf4 on T4 (they run bf16 vLLM)
+judge: {id: Qwen/Qwen3-8B, quant: 4bit, batch: 16,         # organisers' judge model; nf4 on T4 (they run bf16 vLLM)
+        extend_tokens: 1024, forced: true}                # stand-in only: an output their parser cannot read within their
+                                                          # 512 tokens is continued to 1024, then forced 'Rating: [[' (org_scorer.py)
+# Re-judge an earlier session instead of regenerating (ff_stage.restore_resume): the zip is put in the private HF repo
+# by `python -m clas_steer.ff_pack push-resume <zip> --session N` (sha256 must match). FF_FRESH=1 forces a full run.
+resume:
+  1:                                                      # ff-r1 s1 Llama at e2c2787: every gate OK up to judge_parse (LQ cut at 512 tokens)
+    hf_path: ff-r1/llama/resume/ff_smoke_s1_FAILED_e2c2787.zip
+    sha256: 2e4dd802c3d3e895090dd03d7f964621db1deffcd17325739333b04e0cb8bdbd
+    gen_sha: e2c2787e1efa453e5b13812bafcc429ac4582c07
 data_dir: data
 gen_dtype: auto                                           # fp16 on T4 (= what the vectors were fitted in)
 n_sent: 256                                               # FLORES sentences per language for the vector rebuild
@@ -35,5 +44,5 @@ priors:                   # seconds per unit; measured c3-r1b/c3-r2 rates scaled
   stats: 450              # FLORES pass of 20 x 256 sentences + probe (c3 measured <= 365 s)
   gen256: 1.6             # per item at 256 tokens, batch 32 (c3: 0.48 s/item at 96 tokens)
   gen1024: 6.0            # per item at 1024 tokens incl. one model load per run (0.48 x 1024/96 x 1.15)
-  judge: 4.5              # per organisers' judge call, CoT up to 512 tokens, nf4 Qwen3-8B, batch 16 (c3: 8 s per 2 calls)
+  judge: 6.0              # per organisers' judge call, nf4 Qwen3-8B, batch 16 (ff-r1 s1: 2.9 s at 512; + LQ continuation to 1024)
   upload: 180

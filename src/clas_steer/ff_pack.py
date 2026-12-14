@@ -7,6 +7,7 @@
     python -m clas_steer.ff_pack pack [--out dist]                                # check, then zip the package
     python -m clas_steer.ff_pack push-vectors                                     # local vectors -> private HF repo
     python -m clas_steer.ff_pack fetch-vectors [submission]                       # private HF repo -> submission/vectors
+    python -m clas_steer.ff_pack push-resume <ff_smoke zip> --session N           # earlier session zip -> private HF (re-judge)
 
 The steering vectors are LEARNED artefacts (FLORES language means + probe): the GitHub repo is public, so they are
 never committed (.gitignore *.safetensors). Only submission/vectors/vectors.lock.json is committed: sha256 + size of
@@ -130,6 +131,25 @@ def fetch_vectors(pkg: Path = PKG, token=None) -> list:
         got.append(rel)
     print(f"vectors present and sha256-verified: {got}")
     return got
+
+
+def push_resume(zpath: Path, session: int, cfg_path: Path = REPO / "configs" / "ff_smoke.yaml") -> str:
+    """Owner, on the Mac: put an earlier ff_smoke session zip into the private HF repo at the path and sha256 pinned in
+    configs/ff_smoke.yaml `resume`, so that session re-judges its generations instead of regenerating them."""
+    import yaml
+
+    from . import hf_store
+    spec = (yaml.safe_load(cfg_path.read_text(encoding="utf-8")).get("resume") or {}).get(int(session))
+    if not spec:
+        raise SystemExit(f"no resume entry for session {session} in {cfg_path}")
+    got = sha256_file(Path(zpath))
+    if got != spec["sha256"]:
+        raise SystemExit(f"{zpath}: sha256 {got} != resume.sha256 {spec['sha256']}")
+    a = hf_store.api(_token())
+    hf_store.ensure_private_repo(a, HF_REPO)
+    hf_store.upload_verified(a, {spec["hf_path"]: Path(zpath)}, HF_REPO, f"ff-r1 resume s{session} (ff_pack push-resume)")
+    print(f"pushed {Path(zpath).name} -> {HF_REPO}:{spec['hf_path']} (private, listed, sha256 {got[:12]})")
+    return spec["hf_path"]
 
 
 def _load_cfg(pkg: Path) -> dict:
@@ -430,6 +450,7 @@ def main(argv=None) -> int:
     a5 = sub.add_parser("pack"); a5.add_argument("--out", type=Path, default=REPO / "dist")
     sub.add_parser("push-vectors")
     a7 = sub.add_parser("fetch-vectors"); a7.add_argument("pkg", nargs="?", type=Path, default=PKG)
+    a8 = sub.add_parser("push-resume"); a8.add_argument("zip", type=Path); a8.add_argument("--session", type=int, required=True)
     a = ap.parse_args(argv)
     if a.cmd == "import-vectors":
         import_vectors(a.model, a.zip, label=a.label)
@@ -447,6 +468,8 @@ def main(argv=None) -> int:
         push_vectors()
     elif a.cmd == "fetch-vectors":
         fetch_vectors(a.pkg)
+    elif a.cmd == "push-resume":
+        push_resume(a.zip, a.session)
     return 0
 
 
